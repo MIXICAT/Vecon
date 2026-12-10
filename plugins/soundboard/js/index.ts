@@ -4,6 +4,13 @@ const MAX_LOG_ENTRIES = 200
 const logEntries: string[] = []
 const logSubscribers = new Set<(entries: string[]) => void>()
 
+const TARGET_MODULES = [
+	'modules/voice_panel/native/VoicePanelUI.tsx',
+	'modules/voice_panel/native/controls/VoicePanelControls.tsx',
+	'modules/voice_panel/native/controls/VoicePanelFloatingCTAContainer.tsx',
+	'modules/voice_panel/native/controls/buttons/VoicePanelSoundboardButton.tsx',
+]
+
 function addDebugLog(message: string) {
 	const timestamp = new Date().toLocaleTimeString()
 	logEntries.push(`[${timestamp}] ${message}`)
@@ -19,7 +26,6 @@ function clearDebugLogs() {
 }
 
 function DebugSettings({ api }: { api: any }) {
-	// Plugin APIs are scoped. Shared APIs live under api.unscoped.
 	const React = api.unscoped.react.React
 	const Native = api.unscoped.react.ReactNative
 	const [entries, setEntries] = React.useState([...logEntries].reverse())
@@ -74,24 +80,52 @@ function DebugSettings({ api }: { api: any }) {
 	)
 }
 
+function inspectModule(api: any, path: string) {
+	try {
+		const lookup = api.unscoped.discord.utils.modules.finders.lookupModuleWithImportedPath
+		const result = lookup(path)
+		if (!Array.isArray(result) || result.length < 2) {
+			addDebugLog(`Module not found in initialized cache: ${path}`)
+			return
+		}
+
+		const [exports, id] = result
+		const exportNames = exports && typeof exports === 'object'
+			? Object.keys(exports)
+			: []
+		addDebugLog(`INSPECT ${path} [${String(id)}] exports: ${exportNames.join(', ') || '(no named exports)'}`)
+
+		for (const name of exportNames) {
+			const value = exports[name]
+			if (typeof value === 'function') {
+				addDebugLog(`  ${name}: function ${value.displayName || value.name || '(anonymous)'}`)
+			} else if (value && typeof value === 'object') {
+				addDebugLog(`  ${name}: object keys [${Object.keys(value).slice(0, 20).join(', ')}]`)
+			} else {
+				addDebugLog(`  ${name}: ${typeof value}`)
+			}
+		}
+	} catch (error) {
+		addDebugLog(`Module inspection failed for ${path}: ${String(error)}`)
+	}
+}
+
 export default plugin({
 	SettingsComponent: DebugSettings,
 	start(api) {
 		addDebugLog('JavaScript plugin started')
+		const unscoped = api.unscoped
+		addDebugLog(`Available API namespaces: ${Object.keys(unscoped ?? {}).sort().join(', ')}`)
 
-		const namespaces = Object.keys(api.unscoped ?? {}).sort()
-		addDebugLog(`Available API namespaces: ${namespaces.join(', ') || '(none)'}`)
+		for (const path of TARGET_MODULES) inspectModule(api, path)
 
-		const discord = api.unscoped.discord
-		const subscribe = discord?.utils?.modules?.metro?.subscriptions?.onModuleFinishedImporting
+		const subscribe = unscoped.discord?.utils?.modules?.metro?.subscriptions?.onModuleFinishedImporting
 		if (typeof subscribe === 'function') {
-			const unsubscribe = subscribe((moduleId, path) => {
-				if (/voice|call/i.test(path)) {
-					addDebugLog(`Candidate voice/call module: ${String(moduleId)} — ${path}`)
-				}
+			const unsubscribe = subscribe((_moduleId, path) => {
+				if (TARGET_MODULES.includes(path)) inspectModule(api, path)
 			})
 			api.cleanup(unsubscribe)
-			addDebugLog('Watching for Discord voice/call modules')
+			addDebugLog('Watching target voice-panel modules')
 		} else {
 			addDebugLog('Discord module subscription API is unavailable')
 		}
