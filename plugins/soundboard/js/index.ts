@@ -62,21 +62,18 @@ function describeValue(label: string, value: any) {
 		return
 	}
 	if (value && typeof value === 'object') {
+		// React.memo and React.forwardRef components are objects that wrap the real function.
+		const inner = value.type ?? value.render
+		if (value.$$typeof && typeof inner === 'function')
+			addDebugLog(`  ${label}: wrapped component ${inner.displayName || inner.name || '(anonymous)'}`)
 		addDebugLog(`  ${label}: object keys [${Object.keys(value).slice(0, 30).join(', ') || '(none)'}]`)
 		return
 	}
 	addDebugLog(`  ${label}: ${String(value)} (type ${typeof value})`)
 }
 
-function inspectModule(api: any, path: string) {
+function inspectModule(path: string, exports: any, id: unknown) {
 	try {
-		const lookup = api.unscoped.discord.utils.modules.finders.lookupModuleWithImportedPath
-		const result = lookup(path)
-		if (!Array.isArray(result) || result.length < 2) {
-			addDebugLog(`Module not found in initialized cache: ${path}`)
-			return
-		}
-		const [exports, id] = result
 		const exportType = exports === null ? 'null' : typeof exports
 		let exportNames: string[] = []
 		try {
@@ -109,15 +106,12 @@ export default plugin({
 		addDebugLog('JavaScript plugin started')
 		const unscoped = api.unscoped
 		addDebugLog(`Available API namespaces: ${Object.keys(unscoped ?? {}).sort().join(', ')}`)
-		for (const path of TARGET_MODULES) inspectModule(api, path)
-		const subscribe = unscoped.discord?.utils?.modules?.metro?.subscriptions?.onModuleFinishedImporting
-		if (typeof subscribe === 'function') {
-			const unsubscribe = subscribe((_moduleId, path) => {
-				if (TARGET_MODULES.includes(path)) inspectModule(api, path)
-			})
-			api.cleanup(unsubscribe)
-			addDebugLog('Watching target voice-panel modules')
-		} else addDebugLog('Discord module subscription API is unavailable')
+		// Waits until each module has finished initializing. Reading it any earlier
+		// (as onModuleFinishedImporting does) only shows the `__esModule` marker.
+		const { getModuleWithImportedPath } = unscoped.discord.utils.modules.finders
+		for (const path of TARGET_MODULES)
+			api.cleanup(getModuleWithImportedPath(path, (exports: any, id: unknown) => inspectModule(path, exports, id)))
+		addDebugLog('Watching target voice-panel modules (join a voice call to load them)')
 	},
 	stop() { addDebugLog('JavaScript plugin stopped') },
 })
