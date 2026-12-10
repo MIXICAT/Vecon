@@ -4,7 +4,7 @@
 	"name": "Vecon Soundboard",
 	"description": "A local soundboard plugin for Valenced.",
 	"author": "MIXICAT",
-	"version": "0.1.2",
+	"version": "0.1.3",
 	"dependencies": {
 		"valenced.api": {
 			"version": ">=1 <2"
