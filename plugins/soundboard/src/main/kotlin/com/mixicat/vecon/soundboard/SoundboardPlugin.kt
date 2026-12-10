@@ -9,16 +9,10 @@ import app.valenced.plugins.plugin
 val soundboardPlugin = plugin {
     start {
         log.i("Loaded ${manifest.name} (${manifest.id}) in ${appInfo.packageName}")
-        bridge.registerMethod("${manifest.id}.beep") {
-            MicInjector.beep()
-            MicInjector.status()
-        }
-        bridge.registerMethod("${manifest.id}.status") { MicInjector.status() }
-        MicInjector.install()
+        bridge.registerAsyncMethod("${manifest.id}.probe") { AudioProbe.run(appInfo) }
     }
 
     stop {
-        MicInjector.uninstall()
         log.i("Unloaded ${manifest.name} (${manifest.id})")
     }
 }
