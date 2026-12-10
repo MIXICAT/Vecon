@@ -1,15 +1,12 @@
 /** Vecon Soundboard JavaScript entry point. */
 
+import { createFloatingSoundboard } from './overlay'
+
 const MAX_LOG_ENTRIES = 200
 const logEntries: string[] = []
 const logSubscribers = new Set<(entries: string[]) => void>()
 
-const TARGET_MODULES = [
-	'modules/voice_panel/native/VoicePanelUI.tsx',
-	'modules/voice_panel/native/controls/VoicePanelControls.tsx',
-	'modules/voice_panel/native/controls/VoicePanelFloatingCTAContainer.tsx',
-	'modules/voice_panel/native/controls/buttons/VoicePanelSoundboardButton.tsx',
-]
+const VOICE_PANEL_PATH = 'modules/voice_panel/native/VoicePanelUI.tsx'
 
 function addDebugLog(message: string) {
 	const timestamp = new Date().toLocaleTimeString()
@@ -54,64 +51,24 @@ function DebugSettings({ api }: { api: any }) {
 				}, entry))))
 }
 
-function describeValue(label: string, value: any) {
-	if (typeof value === 'function') {
-		addDebugLog(`  ${label}: function ${value.displayName || value.name || '(anonymous)'}`)
-		const prototype = value.prototype
-		if (prototype) addDebugLog(`    prototype keys: ${Object.keys(prototype).join(', ') || '(none)'}`)
-		return
-	}
-	if (value && typeof value === 'object') {
-		// React.memo and React.forwardRef components are objects that wrap the real function.
-		const inner = value.type ?? value.render
-		if (value.$$typeof && typeof inner === 'function')
-			addDebugLog(`  ${label}: wrapped component ${inner.displayName || inner.name || '(anonymous)'}`)
-		addDebugLog(`  ${label}: object keys [${Object.keys(value).slice(0, 30).join(', ') || '(none)'}]`)
-		return
-	}
-	addDebugLog(`  ${label}: ${String(value)} (type ${typeof value})`)
-}
-
-function inspectModule(path: string, exports: any, id: unknown) {
-	try {
-		const exportType = exports === null ? 'null' : typeof exports
-		let exportNames: string[] = []
-		try {
-			if (exports && (exportType === 'object' || exportType === 'function')) exportNames = Object.getOwnPropertyNames(exports)
-		} catch (error) {
-			addDebugLog(`  Could not enumerate exports: ${String(error)}`)
-		}
-		addDebugLog(`INSPECT ${path} [${String(id)}] exports type: ${exportType}; own properties: ${exportNames.join(', ') || '(none)'}`)
-		if (exportType === 'function') {
-			addDebugLog(`  module export function name: ${exports.name || '(anonymous)'}`)
-			describeValue('module export', exports)
-		}
-		if (exports && (exportType === 'object' || exportType === 'function')) {
-			try {
-				if ('default' in exports) describeValue('default export', exports.default)
-				else addDebugLog('  no default property')
-				for (const name of exportNames) if (name !== 'default') describeValue(name, exports[name])
-			} catch (error) {
-				addDebugLog(`  Export inspection failed: ${String(error)}`)
-			}
-		}
-	} catch (error) {
-		addDebugLog(`Module inspection failed for ${path}: ${String(error)}`)
-	}
-}
-
 export default plugin({
 	SettingsComponent: DebugSettings,
 	start(api) {
 		addDebugLog('JavaScript plugin started')
-		const unscoped = api.unscoped
-		addDebugLog(`Available API namespaces: ${Object.keys(unscoped ?? {}).sort().join(', ')}`)
-		// Waits until each module has finished initializing. Reading it any earlier
-		// (as onModuleFinishedImporting does) only shows the `__esModule` marker.
-		const { getModuleWithImportedPath } = unscoped.discord.utils.modules.finders
-		for (const path of TARGET_MODULES)
-			api.cleanup(getModuleWithImportedPath(path, (exports: any, id: unknown) => inspectModule(path, exports, id)))
-		addDebugLog('Watching target voice-panel modules (join a voice call to load them)')
+		const { discord, patcher, react } = api.unscoped
+		const { React, ReactNative } = react
+		const FloatingSoundboard = createFloatingSoundboard(React, ReactNative, () => addDebugLog('Soundboard button shown'))
+
+		api.cleanup(discord.utils.modules.finders.getModuleWithImportedPath(VOICE_PANEL_PATH, (exports: any) => {
+			try {
+				// VoicePanelUI is wrapped in React.memo, so the function to patch is `type`.
+				api.cleanup(patcher.after(exports.default, 'type', (result: any) =>
+					React.createElement(React.Fragment, null, result, React.createElement(FloatingSoundboard))))
+				addDebugLog('Patched VoicePanelUI')
+			} catch (error) {
+				addDebugLog(`Could not patch VoicePanelUI: ${String(error)}`)
+			}
+		}))
 	},
 	stop() { addDebugLog('JavaScript plugin stopped') },
 })
