@@ -14,9 +14,7 @@ const TARGET_MODULES = [
 function addDebugLog(message: string) {
 	const timestamp = new Date().toLocaleTimeString()
 	logEntries.push(`[${timestamp}] ${message}`)
-	if (logEntries.length > MAX_LOG_ENTRIES) {
-		logEntries.splice(0, logEntries.length - MAX_LOG_ENTRIES)
-	}
+	if (logEntries.length > MAX_LOG_ENTRIES) logEntries.splice(0, logEntries.length - MAX_LOG_ENTRIES)
 	for (const subscriber of logSubscribers) subscriber([...logEntries])
 }
 
@@ -29,55 +27,45 @@ function DebugSettings({ api }: { api: any }) {
 	const React = api.unscoped.react.React
 	const Native = api.unscoped.react.ReactNative
 	const [entries, setEntries] = React.useState([...logEntries].reverse())
-
 	React.useEffect(() => {
 		const update = (nextEntries: string[]) => setEntries([...nextEntries].reverse())
 		logSubscribers.add(update)
 		return () => { logSubscribers.delete(update) }
 	}, [])
-
-	const copyLogs = () => {
-		api.unscoped.externals.ReactNativeClipboard.Clipboard.setString(logEntries.join("\n"))
-	}
-
-	const buttonStyle = {
-		backgroundColor: '#5865f2',
-		paddingVertical: 10,
-		paddingHorizontal: 14,
-		borderRadius: 8,
-		alignItems: 'center' as const,
-	}
-
+	const copyLogs = () => api.unscoped.externals.ReactNativeClipboard.Clipboard.setString(logEntries.join("\n"))
+	const buttonStyle = { backgroundColor: '#5865f2', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8, alignItems: 'center' as const }
 	return React.createElement(
 		Native.ScrollView,
 		{ contentContainerStyle: { padding: 16, gap: 12 } },
-		React.createElement(
-			Native.View,
-			{ style: { gap: 4 } },
+		React.createElement(Native.View, { style: { gap: 4 } },
 			React.createElement(Native.Text, { style: { fontSize: 20, fontWeight: '700', color: '#ffffff' } }, 'Vecon Soundboard Debug'),
-			React.createElement(Native.Text, { style: { color: '#a1a1aa' } }, 'Live plugin diagnostics. Maximum 200 entries.'),
-		),
-		React.createElement(
-			Native.View,
-			{ style: { flexDirection: 'row', gap: 8 } },
+			React.createElement(Native.Text, { style: { color: '#a1a1aa' } }, 'Live plugin diagnostics. Maximum 200 entries.')),
+		React.createElement(Native.View, { style: { flexDirection: 'row', gap: 8 } },
 			React.createElement(Native.Pressable, { onPress: copyLogs, style: [buttonStyle, { flex: 1 }] },
 				React.createElement(Native.Text, { style: { color: '#ffffff', fontWeight: '600' } }, 'Copy logs')),
 			React.createElement(Native.Pressable, { onPress: clearDebugLogs, style: [buttonStyle, { flex: 1, backgroundColor: '#4b5563' }] },
-				React.createElement(Native.Text, { style: { color: '#ffffff', fontWeight: '600' } }, 'Clear logs')),
-		),
-		React.createElement(
-			Native.View,
-			{ style: { backgroundColor: '#18181b', borderRadius: 8, padding: 12, minHeight: 180, gap: 8 } },
+				React.createElement(Native.Text, { style: { color: '#ffffff', fontWeight: '600' } }, 'Clear logs'))),
+		React.createElement(Native.View, { style: { backgroundColor: '#18181b', borderRadius: 8, padding: 12, minHeight: 180, gap: 8 } },
 			entries.length === 0
 				? React.createElement(Native.Text, { style: { color: '#a1a1aa' } }, 'No logs yet.')
-				: entries.map((entry: string, index: number) =>
-					React.createElement(Native.Text, {
-						key: `${index}-${entry}`,
-						selectable: true,
-						style: { color: '#e4e4e7', fontSize: 12, fontFamily: 'monospace' },
-					}, entry)),
-		),
-	)
+				: entries.map((entry: string, index: number) => React.createElement(Native.Text, {
+					key: `${index}-${entry}`, selectable: true,
+					style: { color: '#e4e4e7', fontSize: 12, fontFamily: 'monospace' },
+				}, entry))))
+}
+
+function describeValue(label: string, value: any) {
+	if (typeof value === 'function') {
+		addDebugLog(`  ${label}: function ${value.displayName || value.name || '(anonymous)'}`)
+		const prototype = value.prototype
+		if (prototype) addDebugLog(`    prototype keys: ${Object.keys(prototype).join(', ') || '(none)'}`)
+		return
+	}
+	if (value && typeof value === 'object') {
+		addDebugLog(`  ${label}: object keys [${Object.keys(value).slice(0, 30).join(', ') || '(none)'}]`)
+		return
+	}
+	addDebugLog(`  ${label}: ${String(value)} (type ${typeof value})`)
 }
 
 function inspectModule(api: any, path: string) {
@@ -88,22 +76,18 @@ function inspectModule(api: any, path: string) {
 			addDebugLog(`Module not found in initialized cache: ${path}`)
 			return
 		}
-
 		const [exports, id] = result
-		const exportNames = exports && typeof exports === 'object'
-			? Object.keys(exports)
-			: []
-		addDebugLog(`INSPECT ${path} [${String(id)}] exports: ${exportNames.join(', ') || '(no named exports)'}`)
-
-		for (const name of exportNames) {
-			const value = exports[name]
-			if (typeof value === 'function') {
-				addDebugLog(`  ${name}: function ${value.displayName || value.name || '(anonymous)'}`)
-			} else if (value && typeof value === 'object') {
-				addDebugLog(`  ${name}: object keys [${Object.keys(value).slice(0, 20).join(', ')}]`)
-			} else {
-				addDebugLog(`  ${name}: ${typeof value}`)
+		const exportNames = exports && typeof exports === 'object' ? Object.keys(exports) : []
+		addDebugLog(`INSPECT ${path} [${String(id)}] export keys: ${exportNames.join(', ') || '(none)'}`)
+		if (exports && typeof exports === 'object' && 'default' in exports) {
+			describeValue('default export', exports.default)
+			if (typeof exports.default === 'function') {
+				const keys = Object.keys(exports.default)
+				addDebugLog(`    function properties: ${keys.join(', ') || '(none)'}`)
 			}
+		}
+		for (const name of exportNames) {
+			if (name !== 'default') describeValue(name, exports[name])
 		}
 	} catch (error) {
 		addDebugLog(`Module inspection failed for ${path}: ${String(error)}`)
@@ -116,9 +100,7 @@ export default plugin({
 		addDebugLog('JavaScript plugin started')
 		const unscoped = api.unscoped
 		addDebugLog(`Available API namespaces: ${Object.keys(unscoped ?? {}).sort().join(', ')}`)
-
 		for (const path of TARGET_MODULES) inspectModule(api, path)
-
 		const subscribe = unscoped.discord?.utils?.modules?.metro?.subscriptions?.onModuleFinishedImporting
 		if (typeof subscribe === 'function') {
 			const unsubscribe = subscribe((_moduleId, path) => {
@@ -126,11 +108,7 @@ export default plugin({
 			})
 			api.cleanup(unsubscribe)
 			addDebugLog('Watching target voice-panel modules')
-		} else {
-			addDebugLog('Discord module subscription API is unavailable')
-		}
+		} else addDebugLog('Discord module subscription API is unavailable')
 	},
-	stop() {
-		addDebugLog('JavaScript plugin stopped')
-	},
+	stop() { addDebugLog('JavaScript plugin stopped') },
 })
