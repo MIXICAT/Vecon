@@ -9,10 +9,20 @@ import app.valenced.plugins.plugin
 val soundboardPlugin = plugin {
     start {
         log.i("Loaded ${manifest.name} (${manifest.id}) in ${appInfo.packageName}")
-        bridge.registerAsyncMethod("${manifest.id}.probe") { AudioNames.run(appInfo) }
+        JavaRecorder.force(classLoader)
+        MicInjector.install()
+        bridge.registerMethod("${manifest.id}.beep") {
+            MicInjector.beep()
+            "${JavaRecorder.report} ${MicInjector.status()}"
+        }
+        bridge.registerMethod("${manifest.id}.status") { "${JavaRecorder.report} ${MicInjector.status()}" }
     }
 
     stop {
+        MicInjector.uninstall()
+        JavaRecorder.restore()
+        // The voice engine keeps its choice of recorder until the app restarts.
+        requireReload()
         log.i("Unloaded ${manifest.name} (${manifest.id})")
     }
 }
