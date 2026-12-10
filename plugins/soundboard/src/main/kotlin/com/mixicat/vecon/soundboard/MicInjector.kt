@@ -6,34 +6,28 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
- * Prototype: mixes a short test tone into whatever the app reads from [AudioRecord].
- *
- * Microphone audio is left untouched unless a beep was requested. If [status] reports no reads
- * during a call, the app captures audio some other way (for example natively) and this hook
- * cannot work.
+ * Puts a playing [Clip] into whatever the app reads from [AudioRecord].
+ * Microphone audio is left untouched while nothing is playing.
  */
 internal object MicInjector {
-    private const val FREQUENCY = 880.0
-    private const val AMPLITUDE = 0.3
-    private const val SECONDS = 1.5
-
     private var hooks: Set<XC_MethodHook.Unhook> = emptySet()
 
     // Some `read` overloads call each other, so only the outermost call may mix.
     private val depth = ThreadLocal<Int>()
 
     private val lock = Any()
-    private var reads = 0L
-    private var mixedFrames = 0L
-    private var framesLeft = 0
-    private var beepRequested = false
-    private var position = 0L
-    private var format = "unknown"
+    private var clip: Clip? = null
+    private var position = 0.0
     private var error: String? = null
+
+    /** When true the sound is sent instead of the microphone, otherwise on top of it. */
+    @Volatile
+    var replaceMic = false
+
+    @Volatile
+    var volume = 1f
 
     fun install() {
         if (hooks.isNotEmpty()) return
@@ -57,7 +51,10 @@ internal object MicInjector {
                     try {
                         mix(param.thisObject as AudioRecord, param.args[0], param.args, count)
                     } catch (t: Throwable) {
-                        synchronized(lock) { error = t.toString() }
+                        synchronized(lock) {
+                            error = t.toString()
+                            clip = null
+                        }
                     }
                 }
             },
@@ -65,46 +62,51 @@ internal object MicInjector {
     }
 
     fun uninstall() {
+        stop()
         hooks.forEach { it.unhook() }
         hooks = emptySet()
     }
 
-    fun beep() = synchronized(lock) {
-        beepRequested = true
-        mixedFrames = 0
+    fun play(next: Clip) = synchronized(lock) {
+        clip = next
+        position = 0.0
         error = null
     }
 
+    fun stop() = synchronized(lock) {
+        clip = null
+    }
+
+    /** Name of the playing sound, or an error from the last one, or an empty string. */
     fun status(): String = synchronized(lock) {
-        "hooks=${hooks.size} reads=$reads format=$format mixedFrames=$mixedFrames error=${error ?: "none"}"
+        error?.let { "Error: $it" } ?: clip?.name.orEmpty()
     }
 
     /** [count] is in bytes for byte buffers and in samples for short and float arrays. */
     private fun mix(record: AudioRecord, target: Any?, args: Array<Any?>, count: Int) = synchronized(lock) {
-        reads++
-        val rate = record.sampleRate
+        val sound = clip ?: return@synchronized
         val channels = record.channelCount
         val encoding = record.audioFormat
-        val type = target?.javaClass?.simpleName
-        format = "${rate}Hz/${channels}ch/encoding=$encoding/$type"
+        val step = sound.sampleRate.toDouble() / record.sampleRate
+        val gain = volume
+        val keep = if (replaceMic) 0f else 1f
 
-        if (beepRequested) {
-            beepRequested = false
-            framesLeft = (rate * SECONDS).toInt()
-            position = 0
+        // The clip is mono, so every channel of a frame gets the same value.
+        fun soundAt(sample: Int): Float {
+            val at = position + (sample / channels) * step
+            val index = at.toInt()
+            if (index >= sound.samples.size) return 0f
+            val next = sound.samples[minOf(index + 1, sound.samples.size - 1)]
+            val current = sound.samples[index]
+            return (current + (next - current) * (at - index).toFloat()) * gain
         }
-        if (framesLeft <= 0) return@synchronized
-
-        fun tone(sample: Int): Double =
-            if (sample / channels >= framesLeft) 0.0
-            else AMPLITUDE * sin(2 * PI * FREQUENCY * (position + sample / channels) / rate)
 
         fun mix16(value: Short, sample: Int): Short =
-            (value + tone(sample) * Short.MAX_VALUE).toInt()
+            (value * keep + soundAt(sample) * Short.MAX_VALUE).toInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
 
-        fun mixFloat(value: Float, sample: Int): Float = (value + tone(sample)).toFloat().coerceIn(-1f, 1f)
+        fun mixFloat(value: Float, sample: Int): Float = (value * keep + soundAt(sample)).coerceIn(-1f, 1f)
 
         val is16 = encoding == AudioFormat.ENCODING_PCM_16BIT
         val isFloat = encoding == AudioFormat.ENCODING_PCM_FLOAT
@@ -138,15 +140,13 @@ internal object MicInjector {
                 }
             }
             else -> {
-                error = "unsupported buffer $type with encoding $encoding"
-                framesLeft = 0
+                error = "unsupported microphone format $encoding"
+                clip = null
                 return@synchronized
             }
         }
 
-        val frames = minOf(samples / channels, framesLeft)
-        position += frames
-        mixedFrames += frames
-        framesLeft -= frames
+        position += (samples / channels) * step
+        if (position >= sound.samples.size) clip = null
     }
 }
