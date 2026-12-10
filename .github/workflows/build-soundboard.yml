@@ -1,0 +1,64 @@
+name: Build Soundboard
+
+on:
+  push:
+    branches:
+      - feature/soundboard-skeleton
+    paths:
+      - "plugins/soundboard/**"
+      - "*.gradle.kts"
+      - "gradle/**"
+      - "settings.gradle.kts"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/build-soundboard.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "plugins/soundboard/**"
+      - "*.gradle.kts"
+      - "gradle/**"
+      - "settings.gradle.kts"
+      - "package.json"
+      - "bun.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build and package Soundboard
+        run: ./gradlew --no-daemon packageSoundboard
+        env:
+          GITHUB_TOKEN: ${{ secrets.READ_PACKAGES_TOKEN }}
+
+      - name: Upload plugin ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: vecon-soundboard
+          path: build/dist/com.mixicat.vecon.soundboard@*.zip
+          if-no-files-found: error
+          retention-days: 14
