@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "Vecon Repository",
+  "description": "Vecon Plugins",
+  "plugins": {
+    "com.mixicat.vecon.soundboard": {
+      "name": "Vecon Soundboard",
+      "description": "A local soundboard plugin for Valenced.",
+      "author": "MIXICAT",
+      "channels": {
+        "latest": "0.1.0"
+      },
+      "versions": {
+        "0.1.0": {
+          "url": "https://mixicat.github.io/Vecon/pool/com.mixicat.vecon.soundboard@0.1.0.zip",
+          "sha256": "f3585df286e55bf269cca7462c7f7838c79b6c8c90c1e58b761910c926b18f26",
+          "size": 2950,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        }
+      }
+    }
+  }
+}
