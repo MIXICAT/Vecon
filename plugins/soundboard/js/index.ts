@@ -7,39 +7,31 @@ const logSubscribers = new Set<(entries: string[]) => void>()
 function addDebugLog(message: string) {
 	const timestamp = new Date().toLocaleTimeString()
 	logEntries.push(`[${timestamp}] ${message}`)
-
 	if (logEntries.length > MAX_LOG_ENTRIES) {
 		logEntries.splice(0, logEntries.length - MAX_LOG_ENTRIES)
 	}
-
-	for (const subscriber of logSubscribers) {
-		subscriber([...logEntries])
-	}
+	for (const subscriber of logSubscribers) subscriber([...logEntries])
 }
 
 function clearDebugLogs() {
 	logEntries.length = 0
-	for (const subscriber of logSubscribers) {
-		subscriber([])
-	}
+	for (const subscriber of logSubscribers) subscriber([])
 }
 
 function DebugSettings({ api }: { api: any }) {
-	const React = api.react.React
-	const Native = api.react.ReactNative
+	// Plugin APIs are scoped. Shared APIs live under api.unscoped.
+	const React = api.unscoped.react.React
+	const Native = api.unscoped.react.ReactNative
 	const [entries, setEntries] = React.useState([...logEntries].reverse())
 
 	React.useEffect(() => {
 		const update = (nextEntries: string[]) => setEntries([...nextEntries].reverse())
 		logSubscribers.add(update)
-		return () => {
-			logSubscribers.delete(update)
-		}
+		return () => { logSubscribers.delete(update) }
 	}, [])
 
 	const copyLogs = () => {
-		const clipboard = api.externals.ReactNativeClipboard.Clipboard
-		clipboard.setString(logEntries.join("\n"))
+		api.unscoped.externals.ReactNativeClipboard.Clipboard.setString(logEntries.join("\n"))
 	}
 
 	const buttonStyle = {
@@ -62,16 +54,10 @@ function DebugSettings({ api }: { api: any }) {
 		React.createElement(
 			Native.View,
 			{ style: { flexDirection: 'row', gap: 8 } },
-			React.createElement(
-				Native.Pressable,
-				{ onPress: copyLogs, style: [buttonStyle, { flex: 1 }] },
-				React.createElement(Native.Text, { style: { color: '#ffffff', fontWeight: '600' } }, 'Copy logs'),
-			),
-			React.createElement(
-				Native.Pressable,
-				{ onPress: clearDebugLogs, style: [buttonStyle, { flex: 1, backgroundColor: '#4b5563' }] },
-				React.createElement(Native.Text, { style: { color: '#ffffff', fontWeight: '600' } }, 'Clear logs'),
-			),
+			React.createElement(Native.Pressable, { onPress: copyLogs, style: [buttonStyle, { flex: 1 }] },
+				React.createElement(Native.Text, { style: { color: '#ffffff', fontWeight: '600' } }, 'Copy logs')),
+			React.createElement(Native.Pressable, { onPress: clearDebugLogs, style: [buttonStyle, { flex: 1, backgroundColor: '#4b5563' }] },
+				React.createElement(Native.Text, { style: { color: '#ffffff', fontWeight: '600' } }, 'Clear logs')),
 		),
 		React.createElement(
 			Native.View,
@@ -79,12 +65,11 @@ function DebugSettings({ api }: { api: any }) {
 			entries.length === 0
 				? React.createElement(Native.Text, { style: { color: '#a1a1aa' } }, 'No logs yet.')
 				: entries.map((entry: string, index: number) =>
-						React.createElement(
-							Native.Text,
-							{ key: `${index}-${entry}`, selectable: true, style: { color: '#e4e4e7', fontSize: 12, fontFamily: 'monospace' } },
-							entry,
-						),
-					),
+					React.createElement(Native.Text, {
+						key: `${index}-${entry}`,
+						selectable: true,
+						style: { color: '#e4e4e7', fontSize: 12, fontFamily: 'monospace' },
+					}, entry)),
 		),
 	)
 }
@@ -94,18 +79,22 @@ export default plugin({
 	start(api) {
 		addDebugLog('JavaScript plugin started')
 
-		// Record the namespaces actually exposed by this Valenced plugin API.
-		// Do not assume Discord internals are available on api.discord.
-		const namespaces = api && typeof api === 'object'
-			? Object.keys(api).sort()
-			: []
-		addDebugLog(
-			namespaces.length > 0
-				? `Available plugin API namespaces: ${namespaces.join(', ')}`
-				: 'Plugin API object did not expose enumerable namespaces',
-		)
+		const namespaces = Object.keys(api.unscoped ?? {}).sort()
+		addDebugLog(`Available API namespaces: ${namespaces.join(', ') || '(none)'}`)
 
-		addDebugLog('Discord voice-module detection is disabled until a supported API is identified')
+		const discord = api.unscoped.discord
+		const subscribe = discord?.utils?.modules?.metro?.subscriptions?.onModuleFinishedImporting
+		if (typeof subscribe === 'function') {
+			const unsubscribe = subscribe((moduleId, path) => {
+				if (/voice|call/i.test(path)) {
+					addDebugLog(`Candidate voice/call module: ${String(moduleId)} — ${path}`)
+				}
+			})
+			api.cleanup(unsubscribe)
+			addDebugLog('Watching for Discord voice/call modules')
+		} else {
+			addDebugLog('Discord module subscription API is unavailable')
+		}
 	},
 	stop() {
 		addDebugLog('JavaScript plugin stopped')
