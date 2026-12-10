@@ -1,0 +1,23 @@
+{
+	"format": 1,
+	"id": "com.mixicat.vecon.soundboard",
+	"name": "Vecon Soundboard",
+	"description": "A local soundboard plugin for Valenced.",
+	"author": "MIXICAT",
+	"version": "0.1.0",
+	"dependencies": {
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
+	},
+	"dist": {
+		"script": "index.js",
+		"android": {
+			"path": "plugin.jar",
+			"class": "com.mixicat.vecon.soundboard.SoundboardPlugin"
+		}
+	}
+}
