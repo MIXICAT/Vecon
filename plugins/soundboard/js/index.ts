@@ -93,23 +93,19 @@ export default plugin({
 	SettingsComponent: DebugSettings,
 	start(api) {
 		addDebugLog('JavaScript plugin started')
-		addDebugLog('Watching for Discord voice/call modules')
 
-		const unsubscribe =
-			api.discord.utils.modules.metro.subscriptions.onModuleFinishedImporting(
-				(moduleId, path) => {
-					const normalizedPath = path.toLowerCase()
+		// Record the namespaces actually exposed by this Valenced plugin API.
+		// Do not assume Discord internals are available on api.discord.
+		const namespaces = api && typeof api === 'object'
+			? Object.keys(api).sort()
+			: []
+		addDebugLog(
+			namespaces.length > 0
+				? `Available plugin API namespaces: ${namespaces.join(', ')}`
+				: 'Plugin API object did not expose enumerable namespaces',
+		)
 
-					if (
-						normalizedPath.includes('voice') ||
-						normalizedPath.includes('call')
-					) {
-						addDebugLog(`Candidate voice/call module: ${String(moduleId)} — ${path}`)
-					}
-				},
-			)
-
-		api.cleanup(unsubscribe)
+		addDebugLog('Discord voice-module detection is disabled until a supported API is identified')
 	},
 	stop() {
 		addDebugLog('JavaScript plugin stopped')
