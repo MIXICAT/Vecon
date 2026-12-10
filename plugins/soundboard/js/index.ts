@@ -57,19 +57,24 @@ export default plugin({
 		addDebugLog('JavaScript plugin started')
 		const { discord, patcher, react } = api.unscoped
 		const { React, ReactNative } = react
-		const { callNativeMethod } = api.unscoped.modules.native
-		const checkAudio = async (report: (text: string) => void) => {
-			report('Checking...')
-			let result: string
+		const { callNativeMethodSync } = api.unscoped.modules.native
+		const call = (method: string): string => {
 			try {
-				result = String(await callNativeMethod('com.mixicat.vecon.soundboard.probe' as any, [] as any))
+				return String(callNativeMethodSync(`com.mixicat.vecon.soundboard.${method}` as any, [] as any))
 			} catch (error) {
-				result = String(error)
+				return String(error)
 			}
-			addDebugLog(`Audio check:\n${result}`)
-			report(result)
 		}
-		const FloatingSoundboard = createFloatingSoundboard(React, ReactNative, () => addDebugLog('Soundboard button shown'), checkAudio)
+		const sendBeep = (report: (text: string) => void) => {
+			addDebugLog(`Beep requested: ${call('beep')}`)
+			report('Sending tone...')
+			setTimeout(() => {
+				const status = call('status')
+				addDebugLog(`Beep result: ${status}`)
+				report(status)
+			}, 2500)
+		}
+		const FloatingSoundboard = createFloatingSoundboard(React, ReactNative, () => addDebugLog('Soundboard button shown'), sendBeep)
 
 		api.cleanup(discord.utils.modules.finders.getModuleWithImportedPath(VOICE_PANEL_PATH, (exports: any) => {
 			try {
