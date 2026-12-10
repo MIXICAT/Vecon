@@ -77,17 +77,26 @@ function inspectModule(api: any, path: string) {
 			return
 		}
 		const [exports, id] = result
-		const exportNames = exports && typeof exports === 'object' ? Object.keys(exports) : []
-		addDebugLog(`INSPECT ${path} [${String(id)}] export keys: ${exportNames.join(', ') || '(none)'}`)
-		if (exports && typeof exports === 'object' && 'default' in exports) {
-			describeValue('default export', exports.default)
-			if (typeof exports.default === 'function') {
-				const keys = Object.keys(exports.default)
-				addDebugLog(`    function properties: ${keys.join(', ') || '(none)'}`)
-			}
+		const exportType = exports === null ? 'null' : typeof exports
+		let exportNames: string[] = []
+		try {
+			if (exports && (exportType === 'object' || exportType === 'function')) exportNames = Object.getOwnPropertyNames(exports)
+		} catch (error) {
+			addDebugLog(`  Could not enumerate exports: ${String(error)}`)
 		}
-		for (const name of exportNames) {
-			if (name !== 'default') describeValue(name, exports[name])
+		addDebugLog(`INSPECT ${path} [${String(id)}] exports type: ${exportType}; own properties: ${exportNames.join(', ') || '(none)'}`)
+		if (exportType === 'function') {
+			addDebugLog(`  module export function name: ${exports.name || '(anonymous)'}`)
+			describeValue('module export', exports)
+		}
+		if (exports && (exportType === 'object' || exportType === 'function')) {
+			try {
+				if ('default' in exports) describeValue('default export', exports.default)
+				else addDebugLog('  no default property')
+				for (const name of exportNames) if (name !== 'default') describeValue(name, exports[name])
+			} catch (error) {
+				addDebugLog(`  Export inspection failed: ${String(error)}`)
+			}
 		}
 	} catch (error) {
 		addDebugLog(`Module inspection failed for ${path}: ${String(error)}`)
