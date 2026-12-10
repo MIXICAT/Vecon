@@ -3,6 +3,7 @@ name: Build Soundboard
 on:
   push:
     branches:
+      - main
       - feature/soundboard-skeleton
     paths:
       - "plugins/soundboard/**"
