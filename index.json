@@ -8,7 +8,7 @@
       "description": "A local soundboard plugin for Valenced.",
       "author": "MIXICAT",
       "channels": {
-        "latest": "0.5.0"
+        "latest": "0.6.0"
       },
       "versions": {
         "0.1.0": {
@@ -236,6 +236,19 @@
           "url": "https://mixicat.github.io/Vecon/pool/com.mixicat.vecon.soundboard@0.5.0.zip",
           "sha256": "22d0a6dee478891c61361870efe3937128b580e7b1e23a6d2f386ebd87733836",
           "size": 30819,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
+        "0.6.0": {
+          "url": "https://mixicat.github.io/Vecon/pool/com.mixicat.vecon.soundboard@0.6.0.zip",
+          "sha256": "1eec3f2c6dda9838c5e91747c30b557f39513e893802fe7fe43b0b0315c7ce0c",
+          "size": 36136,
           "dependencies": {
             "valenced.api": {
               "version": ">=1 <2"
