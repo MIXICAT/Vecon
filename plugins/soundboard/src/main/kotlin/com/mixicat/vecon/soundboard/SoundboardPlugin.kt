@@ -13,6 +13,10 @@ val soundboardPlugin = plugin {
         MicInjector.install()
         SoundLibrary.install(storageDir)
         Settings.load(storageDir)
+        Tags.load(storageDir)
+        MicInjector.onStart = { clip ->
+            if (Settings.hearSelf) Monitor.play(clip, Settings.myVolume) else Monitor.stop()
+        }
 
         fun state() = mapOf(
             "sounds" to SoundLibrary.list(),
@@ -20,6 +24,10 @@ val soundboardPlugin = plugin {
             "buttonIcon" to SoundLibrary.icon(""),
             "progress" to MicInjector.progress(),
             "playing" to MicInjector.status(),
+            "queue" to MicInjector.queued(),
+            "categories" to Tags.categories(),
+            "favorites" to SoundLibrary.list().filter(Tags::isFavorite),
+            "soundCategories" to SoundLibrary.list().mapNotNull { name -> Tags.category(name)?.let { name to it } }.toMap(),
             "replaceMic" to MicInjector.replaceMic,
             "volume" to MicInjector.volume.toDouble(),
             "hearSelf" to Settings.hearSelf,
@@ -37,10 +45,23 @@ val soundboardPlugin = plugin {
         bridge.registerMethod("${manifest.id}.removeIcon") { args -> SoundLibrary.removeIcon(args[0] as String) }
         bridge.registerAsyncMethod("${manifest.id}.play") { args ->
             val name = args[0] as String
-            val clip = Clip.decode(SoundLibrary.file(name))
-            MicInjector.play(clip)
-            if (Settings.hearSelf) Monitor.play(clip, Settings.myVolume) else Monitor.stop()
+            MicInjector.play(Clip.decode(SoundLibrary.file(name)))
         }
+        bridge.registerAsyncMethod("${manifest.id}.enqueue") { args ->
+            MicInjector.enqueue(Clip.decode(SoundLibrary.file(args[0] as String)))
+        }
+        bridge.registerMethod("${manifest.id}.skip") {
+            Monitor.stop()
+            MicInjector.skip()
+        }
+        bridge.registerMethod("${manifest.id}.favorite") { args ->
+            Tags.setFavorite(args[0] as String, args[1] as Boolean)
+        }
+        bridge.registerMethod("${manifest.id}.setCategory") { args ->
+            Tags.setCategory(args[0] as String, args[1] as String)
+        }
+        bridge.registerMethod("${manifest.id}.addCategory") { args -> Tags.addCategory(args[0] as String) }
+        bridge.registerMethod("${manifest.id}.removeCategory") { args -> Tags.removeCategory(args[0] as String) }
         bridge.registerMethod("${manifest.id}.stop") {
             MicInjector.stop()
             Monitor.stop()

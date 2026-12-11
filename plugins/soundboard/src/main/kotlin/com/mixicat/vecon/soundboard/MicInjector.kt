@@ -21,6 +21,11 @@ internal object MicInjector {
     private var clip: Clip? = null
     private var position = 0.0
     private var error: String? = null
+    private val queue = ArrayDeque<Clip>()
+    private const val MAX_QUEUE = 10
+
+    /** Called each time a sound starts, including ones started from the queue. */
+    var onStart: (Clip) -> Unit = {}
 
     /** When true the sound is sent instead of the microphone, otherwise on top of it. */
     @Volatile
@@ -54,6 +59,7 @@ internal object MicInjector {
                         synchronized(lock) {
                             error = t.toString()
                             clip = null
+                            queue.clear()
                         }
                     }
                 }
@@ -67,14 +73,38 @@ internal object MicInjector {
         hooks = emptySet()
     }
 
-    fun play(next: Clip) = synchronized(lock) {
+    /** Plays now, in place of the current sound. Queued sounds still follow it. */
+    fun play(next: Clip) = synchronized(lock) { start(next) }
+
+    /** Plays after what is already playing or waiting. */
+    fun enqueue(next: Clip) = synchronized(lock) {
+        if (clip == null) {
+            start(next)
+        } else {
+            check(queue.size < MAX_QUEUE) { "the queue is full" }
+            queue.addLast(next)
+        }
+    }
+
+    fun skip() = synchronized(lock) { advance() }
+
+    fun stop() = synchronized(lock) {
+        queue.clear()
+        clip = null
+    }
+
+    fun queued(): List<String> = synchronized(lock) { queue.map { it.name } }
+
+    private fun start(next: Clip) {
         clip = next
         position = 0.0
         error = null
+        onStart(next)
     }
 
-    fun stop() = synchronized(lock) {
-        clip = null
+    private fun advance() {
+        val next = queue.removeFirstOrNull()
+        if (next == null) clip = null else start(next)
     }
 
     /** Name of the playing sound, or an error from the last one, or an empty string. */
@@ -152,6 +182,6 @@ internal object MicInjector {
         }
 
         position += (samples / channels) * step
-        if (position >= sound.samples.size) clip = null
+        if (position >= sound.samples.size) advance()
     }
 }

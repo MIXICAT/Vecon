@@ -10,6 +10,10 @@ export type SoundboardState = {
 	volume: number
 	hearSelf: boolean
 	myVolume: number
+	queue: string[]
+	categories: string[]
+	favorites: string[]
+	soundCategories: Record<string, string>
 }
 
 export type CallNative = (method: string, ...args: unknown[]) => Promise<any>
@@ -87,7 +91,7 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 		})
 	}
 
-	function Pad({ name, icon, width, playing, progress, selected, onPress, onLongPress }: any) {
+	function Pad({ name, icon, width, playing, progress, favorite, queuedAt, onPress, onLongPress }: any) {
 		const pulse = useLoop(playing, 420)
 		const title = displayName(name)
 
@@ -103,7 +107,7 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 					overflow: 'hidden',
 					backgroundColor: padColor(name),
 					borderWidth: 2,
-					borderColor: playing ? GLOW : selected ? '#ffffff' : 'rgba(255,255,255,0.16)',
+					borderColor: playing ? GLOW : 'rgba(255,255,255,0.16)',
 				},
 			},
 				icon
@@ -111,6 +115,11 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 					: text(title.charAt(0).toUpperCase(), { position: 'absolute', top: -8, right: 6, fontSize: 58, fontWeight: '900', color: 'rgba(255,255,255,0.22)' }),
 				h(Native.View, { style: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: 'rgba(8,7,16,0.62)' } },
 					text(title, { fontSize: 12, fontWeight: '700' }, { numberOfLines: 2 })),
+				favorite ? text('★', { position: 'absolute', top: 3, left: 8, fontSize: 18, color: '#ffd54a', textShadowColor: '#000000', textShadowRadius: 4 }) : null,
+				queuedAt
+					? h(Native.View, { style: { position: 'absolute', top: 5, right: 5, minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: GLOW } },
+						text(String(queuedAt), { color: '#0d0c15', fontSize: 11, fontWeight: '900' }))
+					: null,
 				playing
 					? h(Native.View, { style: { position: 'absolute', left: 0, bottom: 0, height: 4, width: `${progress * 100}%`, backgroundColor: GLOW } })
 					: null))
@@ -147,20 +156,95 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 			text(`${Math.round(shown * 100)}%`, { fontSize: 12, fontWeight: '700', width: 40, textAlign: 'right' }))
 	}
 
-	function Panel({ width, maxHeight, state, problem, run }: any) {
+	function Chip({ label, selected, onPress, onLongPress }: any) {
+		return h(Springy, {
+			label,
+			onPress,
+			onLongPress,
+			style: { height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: selected ? '#f4f3ff' : '#242236' },
+		}, text(label, { color: selected ? '#14131f' : '#f4f3ff', fontSize: 12, fontWeight: '700' }))
+	}
+
+	const action = (label: string, color: string, onPress: () => void) =>
+		h(Springy, { label, onPress, outer: { flex: 1 }, style: { height: 42, borderRadius: 12, backgroundColor: color } },
+			text(label, { fontSize: 12, fontWeight: '700' }))
+
+	const input = (value: string, placeholder: string, onChangeText: (next: string) => void, onSubmitEditing?: () => void) =>
+		h(Native.TextInput, {
+			value,
+			placeholder,
+			onChangeText,
+			onSubmitEditing,
+			placeholderTextColor: '#706c92',
+			returnKeyType: 'done',
+			// Keeps the keyboard from taking over the whole screen in landscape.
+			disableFullscreenUI: true,
+			style: { height: 42, paddingHorizontal: 14, paddingVertical: 0, borderRadius: 12, backgroundColor: '#0d0c15', color: '#f4f3ff', fontSize: 14 },
+		})
+
+	/** Options for one sound, or for the round button when `target` is empty. */
+	function Editor({ target, state, run, onDone }: any) {
+		const [newCategory, setNewCategory] = React.useState('')
+		const icon = target === '' ? state.buttonIcon : state.icons?.[target]
+		const favorite = state.favorites.includes(target)
+		const current = state.soundCategories?.[target] ?? ''
+
+		const create = async () => {
+			const name = newCategory.trim().slice(0, 20)
+			if (!name) return
+			setNewCategory('')
+			await run('addCategory', name)
+			await run('setCategory', target, name)
+		}
+
+		return h(Native.ScrollView, { style: { flexGrow: 0, flexShrink: 1 }, keyboardShouldPersistTaps: 'handled', contentContainerStyle: { gap: 10 } },
+			text(target === '' ? 'Round button image' : displayName(target), { fontSize: 15, fontWeight: '800' }, { numberOfLines: 1 }),
+			h(Native.View, { style: { flexDirection: 'row', gap: 6 } },
+				action('Set image', ACCENT, () => run('setIcon', target)),
+				icon ? action('No image', '#2b2940', () => run('removeIcon', target)) : null,
+				action('Done', '#2b2940', onDone)),
+			target === ''
+				? null
+				: h(Native.View, { style: { gap: 10 } },
+					h(Native.View, { style: { flexDirection: 'row', gap: 6 } },
+						action(favorite ? '★ Favorite' : '☆ Add favorite', favorite ? '#8a6a0a' : '#2b2940', () => run('favorite', target, !favorite)),
+						action('Delete', '#b4303a', () => Native.Alert.alert('Delete sound?', displayName(target), [
+							{ text: 'Cancel', style: 'cancel' },
+							{ text: 'Delete', style: 'destructive', onPress: () => run('delete', target) },
+						]))),
+					text('CATEGORY', { color: '#9b97c0', fontSize: 11, fontWeight: '800', letterSpacing: 1 }),
+					h(Native.View, { style: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } },
+						h(Chip, { label: 'None', selected: current === '', onPress: () => run('setCategory', target, '') }),
+						state.categories.map((name: string) =>
+							h(Chip, { key: name, label: name, selected: current === name, onPress: () => run('setCategory', target, name) }))),
+					input(newCategory, 'New category, then press Done', setNewCategory, create)))
+	}
+
+	function Panel({ width, maxHeight, state, problem, run, queueMode, setQueueMode }: any) {
 		/** The sound being edited, an empty string for the round button, or null. */
 		const [editing, setEditing] = React.useState(null as string | null)
+		const [query, setQuery] = React.useState(null as string | null)
+		/** 'all', 'favorites', or a category prefixed with 'c:' so the two cannot clash. */
+		const [tab, setTab] = React.useState('all')
 		const enter = React.useRef(new Animated.Value(0)).current
 		React.useEffect(() => {
 			Animated.spring(enter, { toValue: 1, useNativeDriver: true, speed: 18, bounciness: 7 }).start()
 		}, [])
 
 		const sounds: string[] = state?.sounds ?? []
+		const categories: string[] = state?.categories ?? []
+		const queue: string[] = state?.queue ?? []
 		const playing: string = state && sounds.includes(state.playing) ? state.playing : ''
 		const error: string = problem || (state?.playing.startsWith('Error:') ? state.playing : '')
 		const padWidth = Math.floor((width - 36 - 20) / 3)
-		const target = editing !== null && (editing === '' || sounds.includes(editing)) ? editing : null
-		const targetIcon = target === null ? null : target === '' ? state?.buttonIcon : state?.icons?.[target]
+		const target = state && editing !== null && (editing === '' || sounds.includes(editing)) ? editing : null
+		const activeTab = tab.startsWith('c:') && !categories.includes(tab.slice(2)) ? 'all' : tab
+		const search = (query ?? '').trim().toLowerCase()
+		const shown = sounds.filter(name => {
+			if (activeTab === 'favorites' && !state.favorites.includes(name)) return false
+			if (activeTab.startsWith('c:') && state.soundCategories?.[name] !== activeTab.slice(2)) return false
+			return !search || displayName(name).toLowerCase().includes(search) || name.toLowerCase().includes(search)
+		})
 
 		const mode = (label: string, replace: boolean) => {
 			const selected = (state?.replaceMic ?? false) === replace
@@ -168,57 +252,97 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 				label,
 				onPress: () => run('replaceMic', replace),
 				outer: { flex: 1 },
-				style: { height: 38, borderRadius: 19, backgroundColor: selected ? ACCENT : 'transparent' },
+				style: { height: 36, borderRadius: 18, backgroundColor: selected ? ACCENT : 'transparent' },
 			}, text(label, { color: selected ? '#ffffff' : '#9b97c0', fontSize: 13, fontWeight: '700' }))
 		}
 
-		const round = (label: string, onPress: () => void, child: unknown) =>
+		const round = (label: string, active: boolean, onPress: () => void, child: unknown) =>
 			h(Springy, {
 				label,
 				onPress,
-				style: { width: 42, height: 42, borderRadius: 21, overflow: 'hidden', backgroundColor: '#242236', borderWidth: 1, borderColor: '#413d63' },
+				style: { width: 40, height: 40, borderRadius: 20, overflow: 'hidden', backgroundColor: active ? ACCENT : '#242236', borderWidth: 1, borderColor: '#413d63' },
 			}, child)
 
-		const action = (label: string, color: string, onPress: () => void) =>
-			h(Springy, { label, onPress, outer: { flex: 1 }, style: { height: 42, borderRadius: 12, backgroundColor: color } },
-				text(label, { fontSize: 12, fontWeight: '700' }))
-
-		const editor = () =>
-			h(Native.View, { style: { gap: 8, padding: 10, borderRadius: 14, backgroundColor: '#0d0c15' } },
-				text(target === '' ? 'Round button image' : displayName(target!), { fontSize: 13, fontWeight: '700' }, { numberOfLines: 1 }),
-				h(Native.View, { style: { flexDirection: 'row', gap: 6 } },
-					action('Set image', ACCENT, () => run('setIcon', target)),
-					targetIcon ? action('No image', '#2b2940', () => run('removeIcon', target)) : null,
-					target === ''
-						? null
-						: action('Delete', '#b4303a', () => Native.Alert.alert('Delete sound?', displayName(target!), [
-							{ text: 'Cancel', style: 'cancel' },
-							{ text: 'Delete', style: 'destructive', onPress: () => run('delete', target) },
-						])),
-					action('Done', '#2b2940', () => setEditing(null))))
-
 		const nowPlaying = () =>
-			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, paddingLeft: 14, borderRadius: 14, backgroundColor: '#0d0c15' } },
+			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 8, paddingLeft: 12, borderRadius: 14, backgroundColor: '#0d0c15' } },
 				h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 3 } },
 					[260, 380, 220, 330].map(duration => h(Bar, { key: duration, active: !!playing, duration }))),
 				h(Native.View, { style: { flex: 1 } },
 					text(playing ? 'NOW PLAYING' : 'READY', { color: playing ? GLOW : '#9b97c0', fontSize: 10, fontWeight: '800', letterSpacing: 1 }),
-					text(playing ? displayName(playing) : 'Unmute to be heard', { fontSize: 13, fontWeight: '700' }, { numberOfLines: 1 })),
+					text(playing ? displayName(playing) : 'Unmute to be heard', { fontSize: 13, fontWeight: '700' }, { numberOfLines: 1 }),
+					queue.length
+						? text(`Next: ${displayName(queue[0])}${queue.length > 1 ? ` +${queue.length - 1}` : ''}`, { color: '#9b97c0', fontSize: 11 }, { numberOfLines: 1 })
+						: null),
+				h(Chip, { label: 'Queue', selected: queueMode, onPress: () => setQueueMode(!queueMode) }),
+				queue.length
+					? round('Skip', false, () => run('skip'), text('⏭', { fontSize: 16 }))
+					: null,
 				h(Springy, {
 					label: 'Stop',
 					onPress: () => run('stop'),
-					style: { width: 46, height: 46, borderRadius: 23, backgroundColor: playing ? '#e0404c' : '#2b2940' },
+					style: { width: 44, height: 44, borderRadius: 22, backgroundColor: playing ? '#e0404c' : '#2b2940' },
 				}, h(Native.View, { style: { width: 14, height: 14, borderRadius: 3, backgroundColor: '#ffffff' } })))
+
+		const tabs = () =>
+			h(Native.ScrollView, { horizontal: true, showsHorizontalScrollIndicator: false, style: { flexGrow: 0, flexShrink: 0 }, contentContainerStyle: { gap: 6 } },
+				h(Chip, { label: 'All', selected: activeTab === 'all', onPress: () => setTab('all') }),
+				h(Chip, { label: '★ Favorites', selected: activeTab === 'favorites', onPress: () => setTab('favorites') }),
+				categories.map(name =>
+					h(Chip, {
+						key: name,
+						label: name,
+						selected: activeTab === `c:${name}`,
+						onPress: () => setTab(`c:${name}`),
+						onLongPress: () => Native.Alert.alert('Delete category?', `${name}. Its sounds are kept.`, [
+							{ text: 'Cancel', style: 'cancel' },
+							{ text: 'Delete', style: 'destructive', onPress: () => run('removeCategory', name) },
+						]),
+					})))
+
+		const empty = () => {
+			if (!state || shown.length) return null
+			const message = sounds.length === 0
+				? 'No sounds yet. Tap + to import.'
+				: search ? 'No sound matches that search.'
+					: activeTab === 'favorites' ? 'No favorites yet. Hold a pad to add one.'
+						: 'Nothing here yet. Hold a pad to set its category.'
+			return text(message, { color: '#9b97c0', fontSize: 13 })
+		}
+
+		const browse = () => [
+			query === null ? null : h(Native.View, { key: 'search' }, input(query, 'Search sounds', setQuery)),
+			h(Native.View, { key: 'tabs' }, tabs()),
+			h(Native.View, { key: 'mode', style: { flexDirection: 'row', gap: 4, padding: 3, borderRadius: 22, backgroundColor: '#0d0c15' } },
+				mode('Mix with mic', false),
+				mode('Replace mic', true)),
+			h(Native.ScrollView, { key: 'pads', style: { flexGrow: 0, flexShrink: 1 }, keyboardShouldPersistTaps: 'handled', contentContainerStyle: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, padding: 3 } },
+				shown.map(name =>
+					h(Pad, {
+						key: name,
+						name,
+						icon: state?.icons?.[name],
+						width: padWidth - 2,
+						playing: playing === name,
+						progress: state?.progress ?? 0,
+						favorite: state?.favorites.includes(name),
+						queuedAt: queue.indexOf(name) + 1,
+						onPress: () => run(queueMode ? 'enqueue' : 'play', name),
+						onLongPress: () => setEditing(name),
+					}))),
+			h(Native.View, { key: 'empty' }, empty()),
+			h(Native.View, { key: 'now' }, nowPlaying()),
+			h(VolumeSlider, { key: 'volume', value: state?.volume ?? 1, onChange: (next: number) => run('volume', next) }),
+		]
 
 		return h(Animated.View, {
 			style: {
 				position: 'absolute',
-				top: 16,
+				top: 12,
 				right: 80,
 				width,
 				maxHeight,
 				padding: 16,
-				gap: 12,
+				gap: 8,
 				borderRadius: 26,
 				backgroundColor: 'rgba(22,20,34,0.97)',
 				borderWidth: 2,
@@ -231,40 +355,22 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 				],
 			},
 		},
-			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 8 } },
+			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 6 } },
 				h(Native.View, { style: { flex: 1 } },
-					text('SOUNDBOARD', { fontSize: 18, fontWeight: '900', letterSpacing: 2 }),
+					text('SOUNDBOARD', { fontSize: 16, fontWeight: '900', letterSpacing: 1.5 }, { numberOfLines: 1 }),
 					text(`VECON · ${sounds.length} ${sounds.length === 1 ? 'sound' : 'sounds'}`, { color: ACCENT, fontSize: 11, fontWeight: '700' })),
-				round('Change button image', () => setEditing(''), state?.buttonIcon
-					? h(Native.Image, { source: { uri: state.buttonIcon }, resizeMethod: 'resize', style: { width: 40, height: 40 } })
-					: text('🎨', { fontSize: 18 })),
-				h(Springy, {
-					label: state?.hearSelf ? 'Stop hearing sounds yourself' : 'Hear sounds yourself',
-					onPress: () => run('hearSelf', !state?.hearSelf),
-					style: { width: 42, height: 42, borderRadius: 21, backgroundColor: state?.hearSelf ? ACCENT : '#242236', borderWidth: 1, borderColor: '#413d63' },
-				}, text('🎧', { fontSize: 18, opacity: state?.hearSelf ? 1 : 0.45 })),
-				round('Import sounds', () => run('import'), text('+', { fontSize: 24 }))),
-			h(Native.View, { style: { flexDirection: 'row', gap: 4, padding: 3, borderRadius: 22, backgroundColor: '#0d0c15' } },
-				mode('Mix with mic', false),
-				mode('Replace mic', true)),
-			h(Native.ScrollView, { style: { flexGrow: 0, flexShrink: 1 }, contentContainerStyle: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, padding: 3 } },
-				sounds.map(name =>
-					h(Pad, {
-						key: name,
-						name,
-						icon: state?.icons?.[name],
-						width: padWidth - 2,
-						playing: playing === name,
-						progress: state?.progress ?? 0,
-						selected: target === name,
-						onPress: () => run('play', name),
-						onLongPress: () => setEditing(name),
-					}))),
-			state && sounds.length === 0 ? text('No sounds yet. Tap + to import.', { color: '#9b97c0', fontSize: 13 }) : null,
-			sounds.length > 0 && target === null ? text('Hold a pad to change its image or delete it', { color: '#706c92', fontSize: 11, textAlign: 'center' }) : null,
-			error ? text(error, { color: '#ff8a8f', fontSize: 12 }, { numberOfLines: 4, selectable: true }) : null,
-			target === null ? nowPlaying() : editor(),
-			h(VolumeSlider, { value: state?.volume ?? 1, onChange: (next: number) => run('volume', next) }))
+				round('Search', query !== null, () => {
+					setEditing(null)
+					setQuery(query === null ? '' : null)
+				}, text('🔍', { fontSize: 16 })),
+				round(state?.hearSelf ? 'Stop hearing sounds yourself' : 'Hear sounds yourself', !!state?.hearSelf,
+					() => run('hearSelf', !state?.hearSelf), text('🎧', { fontSize: 16, opacity: state?.hearSelf ? 1 : 0.45 })),
+				round('Change button image', false, () => setEditing(''), state?.buttonIcon
+					? h(Native.Image, { source: { uri: state.buttonIcon }, resizeMethod: 'resize', style: { width: 38, height: 38 } })
+					: text('🎨', { fontSize: 16 })),
+				round('Import sounds', false, () => run('import'), text('+', { fontSize: 24 }))),
+			error ? text(error, { color: '#ff8a8f', fontSize: 12 }, { numberOfLines: 3, selectable: true }) : null,
+			target === null ? browse() : h(Editor, { key: target, target, state, run, onDone: () => setEditing(null) }))
 	}
 
 	/** Native state, read once and then repeatedly while `live`. */
@@ -297,6 +403,7 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 
 	function FloatingSoundboard() {
 		const [open, setOpen] = React.useState(false)
+		const [queueMode, setQueueMode] = React.useState(false)
 		const screen = Native.useWindowDimensions()
 		const { state, problem, run } = useSoundboard(open, POLL_MS)
 
@@ -307,7 +414,7 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 			pointerEvents: 'box-none',
 			style: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 1000, elevation: 1000 },
 		},
-			open ? h(Panel, { width: Math.min(380, screen.width - 96), maxHeight: screen.height - 40, state, problem, run }) : null,
+			open ? h(Panel, { width: Math.min(380, screen.width - 96), maxHeight: screen.height - 32, state, problem, run, queueMode, setQueueMode }) : null,
 			h(Springy, {
 				label: 'Vecon Soundboard',
 				onPress: () => setOpen((value: boolean) => !value),

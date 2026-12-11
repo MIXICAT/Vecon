@@ -117,6 +117,7 @@ internal object SoundLibrary {
     fun delete(name: String) {
         file(name).delete()
         iconFolder(name).deleteRecursively()
+        Tags.forget(name)
     }
 
     private fun copy(context: Context, uri: Uri) {
