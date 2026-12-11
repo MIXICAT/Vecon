@@ -8,7 +8,8 @@ export type SoundboardState = {
 	playing: string
 	replaceMic: boolean
 	volume: number
-	recorder: string
+	hearSelf: boolean
+	myVolume: number
 }
 
 export type CallNative = (method: string, ...args: unknown[]) => Promise<any>
@@ -33,7 +34,7 @@ function displayName(file: string) {
 	return trimmed.replace(/[-_]+/g, ' ').trim() || base
 }
 
-export function createFloatingSoundboard(React: any, Native: any, call: CallNative, log: (message: string) => void) {
+export function createSoundboard(React: any, Native: any, call: CallNative) {
 	const h = React.createElement
 	const { Animated } = Native
 
@@ -116,19 +117,19 @@ export function createFloatingSoundboard(React: any, Native: any, call: CallNati
 	}
 
 	/** A track that can be tapped or dragged. */
-	function VolumeSlider({ value, onChange }: { value: number; onChange: (next: number) => void }) {
+	function VolumeSlider({ value, onChange, label = 'VOL', max = MAX_VOLUME }: { value: number; onChange: (next: number) => void; label?: string; max?: number }) {
 		const width = React.useRef(1)
 		const [dragged, setDragged] = React.useState(null as number | null)
 		const shown = dragged ?? value
-		const percent = `${(shown / MAX_VOLUME) * 100}%`
-		const at = (event: any) => Math.min(1, Math.max(0, event.nativeEvent.locationX / width.current)) * MAX_VOLUME
+		const percent = `${(shown / max) * 100}%`
+		const at = (event: any) => Math.min(1, Math.max(0, event.nativeEvent.locationX / width.current)) * max
 		const finish = () => {
 			if (dragged !== null) onChange(dragged)
 			setDragged(null)
 		}
 
 		return h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 12 } },
-			text('VOL', { color: '#9b97c0', fontSize: 11, fontWeight: '800', letterSpacing: 1 }),
+			text(label, { color: '#9b97c0', fontSize: 11, fontWeight: '800', letterSpacing: 1 }),
 			h(Native.View, {
 				style: { flex: 1, height: 32, justifyContent: 'center' },
 				onLayout: (event: any) => { width.current = event.nativeEvent.layout.width },
@@ -237,6 +238,11 @@ export function createFloatingSoundboard(React: any, Native: any, call: CallNati
 				round('Change button image', () => setEditing(''), state?.buttonIcon
 					? h(Native.Image, { source: { uri: state.buttonIcon }, resizeMethod: 'resize', style: { width: 40, height: 40 } })
 					: text('🎨', { fontSize: 18 })),
+				h(Springy, {
+					label: state?.hearSelf ? 'Stop hearing sounds yourself' : 'Hear sounds yourself',
+					onPress: () => run('hearSelf', !state?.hearSelf),
+					style: { width: 42, height: 42, borderRadius: 21, backgroundColor: state?.hearSelf ? ACCENT : '#242236', borderWidth: 1, borderColor: '#413d63' },
+				}, text('🎧', { fontSize: 18, opacity: state?.hearSelf ? 1 : 0.45 })),
 				round('Import sounds', () => run('import'), text('+', { fontSize: 24 }))),
 			h(Native.View, { style: { flexDirection: 'row', gap: 4, padding: 3, borderRadius: 22, backgroundColor: '#0d0c15' } },
 				mode('Mix with mic', false),
@@ -261,11 +267,10 @@ export function createFloatingSoundboard(React: any, Native: any, call: CallNati
 			h(VolumeSlider, { value: state?.volume ?? 1, onChange: (next: number) => run('volume', next) }))
 	}
 
-	return function FloatingSoundboard() {
-		const [open, setOpen] = React.useState(false)
+	/** Native state, read once and then repeatedly while `live`. */
+	function useSoundboard(live: boolean, interval: number) {
 		const [state, setState] = React.useState(null as SoundboardState | null)
 		const [problem, setProblem] = React.useState('')
-		const screen = Native.useWindowDimensions()
 
 		const refresh = async () => setState(await call('state'))
 
@@ -275,19 +280,25 @@ export function createFloatingSoundboard(React: any, Native: any, call: CallNati
 				await call(method, ...args)
 				await refresh()
 			} catch (error) {
-				log(`${method} failed: ${String(error)}`)
 				setProblem(String(error))
 			}
 		}
 
-		// Reads once for the button image, then polls while open for imports and progress.
 		React.useEffect(() => {
 			const safely = () => refresh().catch((error: unknown) => setProblem(String(error)))
 			safely()
-			if (!open) return
-			const timer = setInterval(safely, POLL_MS)
+			if (!live) return
+			const timer = setInterval(safely, interval)
 			return () => clearInterval(timer)
-		}, [open])
+		}, [live])
+
+		return { state, problem, run }
+	}
+
+	function FloatingSoundboard() {
+		const [open, setOpen] = React.useState(false)
+		const screen = Native.useWindowDimensions()
+		const { state, problem, run } = useSoundboard(open, POLL_MS)
 
 		const image = state?.buttonIcon
 
@@ -307,4 +318,56 @@ export function createFloatingSoundboard(React: any, Native: any, call: CallNati
 					? h(Native.Image, { source: { uri: image }, resizeMethod: 'resize', style: { width: 56, height: 56 } })
 					: text(open ? '✕' : '🔊', { fontSize: 22 })))
 	}
+
+	function Settings() {
+		const { state, problem, run } = useSoundboard(true, 1000)
+
+		const card = (title: string, ...children: unknown[]) =>
+			h(Native.View, { style: { gap: 12, padding: 16, borderRadius: 18, backgroundColor: '#161422', borderWidth: 1, borderColor: '#35305c' } },
+				text(title, { color: ACCENT, fontSize: 12, fontWeight: '800', letterSpacing: 1.5 }),
+				...children)
+
+		const toggle = (title: string, hint: string, value: boolean, method: string) =>
+			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 12 } },
+				h(Native.View, { style: { flex: 1 } },
+					text(title, { fontSize: 15, fontWeight: '700' }),
+					text(hint, { color: '#9b97c0', fontSize: 12 })),
+				h(Native.Switch, {
+					value,
+					accessibilityLabel: title,
+					onValueChange: (next: boolean) => run(method, next),
+					trackColor: { false: '#2b2940', true: ACCENT },
+					thumbColor: '#ffffff',
+				}))
+
+		const button = (label: string, color: string, onPress: () => void) =>
+			h(Springy, { label, onPress, outer: { flex: 1 }, style: { height: 44, borderRadius: 12, backgroundColor: color } },
+				text(label, { fontSize: 13, fontWeight: '700' }))
+
+		if (!state) return h(Native.View, { style: { padding: 16 } }, text(problem || 'Loading...', { color: '#9b97c0' }))
+		const count = state.sounds.length
+
+		return h(Native.ScrollView, { contentContainerStyle: { padding: 16, gap: 14 } },
+			card('WHAT OTHERS HEAR',
+				toggle('Replace microphone', 'Off mixes sounds with your voice', state.replaceMic, 'replaceMic'),
+				h(VolumeSlider, { label: 'SOUND', value: state.volume, onChange: (next: number) => run('volume', next) })),
+			card('WHAT YOU HEAR',
+				toggle('Hear sounds yourself', 'Use headphones if others hear an echo', state.hearSelf, 'hearSelf'),
+				state.hearSelf
+					? h(VolumeSlider, { label: 'YOU', max: 1, value: state.myVolume, onChange: (next: number) => run('myVolume', next) })
+					: null),
+			card('ROUND BUTTON',
+				h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 10 } },
+					state.buttonIcon
+						? h(Native.Image, { source: { uri: state.buttonIcon }, resizeMethod: 'resize', style: { width: 48, height: 48, borderRadius: 24 } })
+						: null,
+					button('Set image', ACCENT, () => run('setIcon', '')),
+					state.buttonIcon ? button('Remove image', '#2b2940', () => run('removeIcon', '')) : null)),
+			card('SOUNDS',
+				text(`${count} ${count === 1 ? 'sound' : 'sounds'} saved`, { fontSize: 14 }),
+				h(Native.View, { style: { flexDirection: 'row' } }, button('Import sounds', ACCENT, () => run('import')))),
+			problem ? text(problem, { color: '#ff8a8f', fontSize: 12 }, { selectable: true }) : null)
+	}
+
+	return { FloatingSoundboard, Settings }
 }

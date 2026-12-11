@@ -12,6 +12,7 @@ val soundboardPlugin = plugin {
         JavaRecorder.force(classLoader)
         MicInjector.install()
         SoundLibrary.install(storageDir)
+        Settings.load(storageDir)
 
         fun state() = mapOf(
             "sounds" to SoundLibrary.list(),
@@ -21,7 +22,8 @@ val soundboardPlugin = plugin {
             "playing" to MicInjector.status(),
             "replaceMic" to MicInjector.replaceMic,
             "volume" to MicInjector.volume.toDouble(),
-            "recorder" to JavaRecorder.report,
+            "hearSelf" to Settings.hearSelf,
+            "myVolume" to Settings.myVolume.toDouble(),
         )
 
         bridge.registerMethod("${manifest.id}.state") { state() }
@@ -35,17 +37,23 @@ val soundboardPlugin = plugin {
         bridge.registerMethod("${manifest.id}.removeIcon") { args -> SoundLibrary.removeIcon(args[0] as String) }
         bridge.registerAsyncMethod("${manifest.id}.play") { args ->
             val name = args[0] as String
-            MicInjector.play(Clip.decode(SoundLibrary.file(name)))
+            val clip = Clip.decode(SoundLibrary.file(name))
+            MicInjector.play(clip)
+            if (Settings.hearSelf) Monitor.play(clip, Settings.myVolume) else Monitor.stop()
         }
-        bridge.registerMethod("${manifest.id}.stop") { MicInjector.stop() }
+        bridge.registerMethod("${manifest.id}.stop") {
+            MicInjector.stop()
+            Monitor.stop()
+        }
         bridge.registerMethod("${manifest.id}.delete") { args -> SoundLibrary.delete(args[0] as String) }
-        bridge.registerMethod("${manifest.id}.replaceMic") { args -> MicInjector.replaceMic = args[0] as Boolean }
-        bridge.registerMethod("${manifest.id}.volume") { args ->
-            MicInjector.volume = (args[0] as Number).toFloat().coerceIn(0f, 2f)
-        }
+        bridge.registerMethod("${manifest.id}.replaceMic") { args -> Settings.setReplaceMic(args[0] as Boolean) }
+        bridge.registerMethod("${manifest.id}.volume") { args -> Settings.setVolume((args[0] as Number).toFloat()) }
+        bridge.registerMethod("${manifest.id}.hearSelf") { args -> Settings.setHearSelf(args[0] as Boolean) }
+        bridge.registerMethod("${manifest.id}.myVolume") { args -> Settings.setMyVolume((args[0] as Number).toFloat()) }
     }
 
     stop {
+        Monitor.stop()
         MicInjector.uninstall()
         SoundLibrary.uninstall()
         JavaRecorder.restore()
