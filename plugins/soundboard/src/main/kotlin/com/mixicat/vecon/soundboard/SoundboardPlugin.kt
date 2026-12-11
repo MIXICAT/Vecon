@@ -15,6 +15,9 @@ val soundboardPlugin = plugin {
 
         fun state() = mapOf(
             "sounds" to SoundLibrary.list(),
+            "icons" to SoundLibrary.list().mapNotNull { name -> SoundLibrary.icon(name)?.let { name to it } }.toMap(),
+            "buttonIcon" to SoundLibrary.icon(""),
+            "progress" to MicInjector.progress(),
             "playing" to MicInjector.status(),
             "replaceMic" to MicInjector.replaceMic,
             "volume" to MicInjector.volume.toDouble(),
@@ -25,6 +28,11 @@ val soundboardPlugin = plugin {
         bridge.registerMethod("${manifest.id}.import") {
             withAppActivity { SoundLibrary.openPicker(it) }
         }
+        bridge.registerMethod("${manifest.id}.setIcon") { args ->
+            val name = args[0] as String
+            withAppActivity { SoundLibrary.openIconPicker(it, name) }
+        }
+        bridge.registerMethod("${manifest.id}.removeIcon") { args -> SoundLibrary.removeIcon(args[0] as String) }
         bridge.registerAsyncMethod("${manifest.id}.play") { args ->
             val name = args[0] as String
             MicInjector.play(Clip.decode(SoundLibrary.file(name)))

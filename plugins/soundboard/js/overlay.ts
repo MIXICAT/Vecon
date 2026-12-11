@@ -2,6 +2,9 @@
 
 export type SoundboardState = {
 	sounds: string[]
+	icons: Record<string, string>
+	buttonIcon: string | null
+	progress: number
 	playing: string
 	replaceMic: boolean
 	volume: number
@@ -10,8 +13,11 @@ export type SoundboardState = {
 
 export type CallNative = (method: string, ...args: unknown[]) => Promise<any>
 
-const PAD_COLORS = ['#b8452f', '#2f6f5e', '#6a44a8', '#2d5f9e', '#8a5a16', '#9c3567']
+const ACCENT = '#8b7bff'
+const GLOW = '#5ef2d6'
+const PAD_COLORS = ['#c2412d', '#12806a', '#7442c8', '#2364b8', '#a8650c', '#b52f6d']
 const MAX_VOLUME = 2
+const POLL_MS = 300
 
 /** The same sound keeps its color when others are added or deleted. */
 function padColor(name: string) {
@@ -20,19 +26,94 @@ function padColor(name: string) {
 	return PAD_COLORS[hash % PAD_COLORS.length]
 }
 
-const displayName = (file: string) => file.replace(/\.[a-z0-9]{2,4}$/i, '')
+/** Drops the file type and the random ID that download sites add, such as `_H3TDo14`. */
+function displayName(file: string) {
+	const base = file.replace(/\.[a-z0-9]{2,4}$/i, '')
+	const trimmed = base.replace(/_(?=[A-Za-z0-9]*[A-Z0-9])[A-Za-z0-9]{7}$/, '')
+	return trimmed.replace(/[-_]+/g, ' ').trim() || base
+}
 
 export function createFloatingSoundboard(React: any, Native: any, call: CallNative, log: (message: string) => void) {
 	const h = React.createElement
-	const text = (value: string, style: object) => h(Native.Text, { style: { color: '#f2f3f5', ...style } }, value)
+	const { Animated } = Native
 
-	const press = (label: string, onPress: () => void, style: object, ...children: unknown[]) =>
-		h(Native.Pressable, {
-			onPress,
-			accessibilityRole: 'button',
-			accessibilityLabel: label,
-			style: ({ pressed }: { pressed: boolean }) => [{ alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 }, style],
-		}, ...children)
+	const text = (value: string, style: object, props: object = {}) =>
+		h(Native.Text, { ...props, style: { color: '#f4f3ff', ...style } }, value)
+
+	/** A button that shrinks a little while held. */
+	function Springy({ label, onPress, onLongPress, style, outer, children }: any) {
+		const scale = React.useRef(new Animated.Value(1)).current
+		const to = (value: number) => Animated.spring(scale, { toValue: value, useNativeDriver: true, speed: 40, bounciness: 9 }).start()
+
+		return h(Animated.View, { style: [outer, { transform: [{ scale }] }] },
+			h(Native.Pressable, {
+				onPress,
+				onLongPress,
+				onPressIn: () => to(0.92),
+				onPressOut: () => to(1),
+				accessibilityRole: 'button',
+				accessibilityLabel: label,
+				style: [{ alignItems: 'center', justifyContent: 'center' }, style],
+			}, children))
+	}
+
+	/** A value that swings between 0 and 1 for as long as `active` is true. */
+	function useLoop(active: boolean, duration: number) {
+		const value = React.useRef(new Animated.Value(0)).current
+		React.useEffect(() => {
+			if (!active) {
+				value.setValue(0)
+				return
+			}
+			const step = (toValue: number) => Animated.timing(value, { toValue, duration, useNativeDriver: true })
+			const loop = Animated.loop(Animated.sequence([step(1), step(0)]))
+			loop.start()
+			return () => loop.stop()
+		}, [active])
+		return value
+	}
+
+	function Bar({ active, duration }: { active: boolean; duration: number }) {
+		const value = useLoop(active, duration)
+		return h(Animated.View, {
+			style: {
+				width: 4,
+				height: 24,
+				borderRadius: 2,
+				backgroundColor: active ? GLOW : '#4a4768',
+				transform: [{ scaleY: value.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] }) }],
+			},
+		})
+	}
+
+	function Pad({ name, icon, width, playing, progress, selected, onPress, onLongPress }: any) {
+		const pulse = useLoop(playing, 420)
+		const title = displayName(name)
+
+		return h(Animated.View, { style: { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) }] } },
+			h(Springy, {
+				label: title,
+				onPress,
+				onLongPress,
+				style: {
+					width,
+					height: 92,
+					borderRadius: 18,
+					overflow: 'hidden',
+					backgroundColor: padColor(name),
+					borderWidth: 2,
+					borderColor: playing ? GLOW : selected ? '#ffffff' : 'rgba(255,255,255,0.16)',
+				},
+			},
+				icon
+					? h(Native.Image, { source: { uri: icon }, resizeMode: 'cover', resizeMethod: 'resize', style: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } })
+					: text(title.charAt(0).toUpperCase(), { position: 'absolute', top: -8, right: 6, fontSize: 58, fontWeight: '900', color: 'rgba(255,255,255,0.22)' }),
+				h(Native.View, { style: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: 'rgba(8,7,16,0.62)' } },
+					text(title, { fontSize: 12, fontWeight: '700' }, { numberOfLines: 2 })),
+				playing
+					? h(Native.View, { style: { position: 'absolute', left: 0, bottom: 0, height: 4, width: `${progress * 100}%`, backgroundColor: GLOW } })
+					: null))
+	}
 
 	/** A track that can be tapped or dragged. */
 	function VolumeSlider({ value, onChange }: { value: number; onChange: (next: number) => void }) {
@@ -46,8 +127,8 @@ export function createFloatingSoundboard(React: any, Native: any, call: CallNati
 			setDragged(null)
 		}
 
-		return h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 10 } },
-			text('Volume', { color: '#b5bac1', fontSize: 12 }),
+		return h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 12 } },
+			text('VOL', { color: '#9b97c0', fontSize: 11, fontWeight: '800', letterSpacing: 1 }),
 			h(Native.View, {
 				style: { flex: 1, height: 32, justifyContent: 'center' },
 				onLayout: (event: any) => { width.current = event.nativeEvent.layout.width },
@@ -59,117 +140,171 @@ export function createFloatingSoundboard(React: any, Native: any, call: CallNati
 				onResponderTerminate: finish,
 			},
 				// Children ignore touches so that `locationX` is always measured from the track.
-				h(Native.View, { pointerEvents: 'none', style: { height: 6, borderRadius: 3, backgroundColor: '#3a3b44' } },
-					h(Native.View, { style: { width: percent, height: 6, borderRadius: 3, backgroundColor: '#7983f5' } }),
-					h(Native.View, { style: { position: 'absolute', left: percent, marginLeft: -9, top: -6, width: 18, height: 18, borderRadius: 9, backgroundColor: '#ffffff' } }))),
-			text(`${Math.round(shown * 100)}%`, { fontSize: 12, width: 38, textAlign: 'right' }))
+				h(Native.View, { pointerEvents: 'none', style: { height: 8, borderRadius: 4, backgroundColor: '#2b2940' } },
+					h(Native.View, { style: { width: percent, height: 8, borderRadius: 4, backgroundColor: ACCENT } }),
+					h(Native.View, { style: { position: 'absolute', left: percent, marginLeft: -10, top: -6, width: 20, height: 20, borderRadius: 10, backgroundColor: '#ffffff', borderWidth: 4, borderColor: ACCENT } }))),
+			text(`${Math.round(shown * 100)}%`, { fontSize: 12, fontWeight: '700', width: 40, textAlign: 'right' }))
 	}
 
-	function Panel({ width, maxHeight }: { width: number; maxHeight: number }) {
+	function Panel({ width, maxHeight, state, problem, run }: any) {
+		/** The sound being edited, an empty string for the round button, or null. */
+		const [editing, setEditing] = React.useState(null as string | null)
+		const enter = React.useRef(new Animated.Value(0)).current
+		React.useEffect(() => {
+			Animated.spring(enter, { toValue: 1, useNativeDriver: true, speed: 18, bounciness: 7 }).start()
+		}, [])
+
+		const sounds: string[] = state?.sounds ?? []
+		const playing: string = state && sounds.includes(state.playing) ? state.playing : ''
+		const error: string = problem || (state?.playing.startsWith('Error:') ? state.playing : '')
+		const padWidth = Math.floor((width - 36 - 20) / 3)
+		const target = editing !== null && (editing === '' || sounds.includes(editing)) ? editing : null
+		const targetIcon = target === null ? null : target === '' ? state?.buttonIcon : state?.icons?.[target]
+
+		const mode = (label: string, replace: boolean) => {
+			const selected = (state?.replaceMic ?? false) === replace
+			return h(Springy, {
+				label,
+				onPress: () => run('replaceMic', replace),
+				outer: { flex: 1 },
+				style: { height: 38, borderRadius: 19, backgroundColor: selected ? ACCENT : 'transparent' },
+			}, text(label, { color: selected ? '#ffffff' : '#9b97c0', fontSize: 13, fontWeight: '700' }))
+		}
+
+		const round = (label: string, onPress: () => void, child: unknown) =>
+			h(Springy, {
+				label,
+				onPress,
+				style: { width: 42, height: 42, borderRadius: 21, overflow: 'hidden', backgroundColor: '#242236', borderWidth: 1, borderColor: '#413d63' },
+			}, child)
+
+		const action = (label: string, color: string, onPress: () => void) =>
+			h(Springy, { label, onPress, outer: { flex: 1 }, style: { height: 42, borderRadius: 12, backgroundColor: color } },
+				text(label, { fontSize: 12, fontWeight: '700' }))
+
+		const editor = () =>
+			h(Native.View, { style: { gap: 8, padding: 10, borderRadius: 14, backgroundColor: '#0d0c15' } },
+				text(target === '' ? 'Round button image' : displayName(target!), { fontSize: 13, fontWeight: '700' }, { numberOfLines: 1 }),
+				h(Native.View, { style: { flexDirection: 'row', gap: 6 } },
+					action('Set image', ACCENT, () => run('setIcon', target)),
+					targetIcon ? action('No image', '#2b2940', () => run('removeIcon', target)) : null,
+					target === ''
+						? null
+						: action('Delete', '#b4303a', () => Native.Alert.alert('Delete sound?', displayName(target!), [
+							{ text: 'Cancel', style: 'cancel' },
+							{ text: 'Delete', style: 'destructive', onPress: () => run('delete', target) },
+						])),
+					action('Done', '#2b2940', () => setEditing(null))))
+
+		const nowPlaying = () =>
+			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, paddingLeft: 14, borderRadius: 14, backgroundColor: '#0d0c15' } },
+				h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 3 } },
+					[260, 380, 220, 330].map(duration => h(Bar, { key: duration, active: !!playing, duration }))),
+				h(Native.View, { style: { flex: 1 } },
+					text(playing ? 'NOW PLAYING' : 'READY', { color: playing ? GLOW : '#9b97c0', fontSize: 10, fontWeight: '800', letterSpacing: 1 }),
+					text(playing ? displayName(playing) : 'Unmute to be heard', { fontSize: 13, fontWeight: '700' }, { numberOfLines: 1 })),
+				h(Springy, {
+					label: 'Stop',
+					onPress: () => run('stop'),
+					style: { width: 46, height: 46, borderRadius: 23, backgroundColor: playing ? '#e0404c' : '#2b2940' },
+				}, h(Native.View, { style: { width: 14, height: 14, borderRadius: 3, backgroundColor: '#ffffff' } })))
+
+		return h(Animated.View, {
+			style: {
+				position: 'absolute',
+				top: 16,
+				right: 80,
+				width,
+				maxHeight,
+				padding: 16,
+				gap: 12,
+				borderRadius: 26,
+				backgroundColor: 'rgba(22,20,34,0.97)',
+				borderWidth: 2,
+				borderColor: playing ? GLOW : '#4b4480',
+				elevation: 24,
+				opacity: enter,
+				transform: [
+					{ translateX: enter.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) },
+					{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
+				],
+			},
+		},
+			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 8 } },
+				h(Native.View, { style: { flex: 1 } },
+					text('SOUNDBOARD', { fontSize: 18, fontWeight: '900', letterSpacing: 2 }),
+					text(`VECON · ${sounds.length} ${sounds.length === 1 ? 'sound' : 'sounds'}`, { color: ACCENT, fontSize: 11, fontWeight: '700' })),
+				round('Change button image', () => setEditing(''), state?.buttonIcon
+					? h(Native.Image, { source: { uri: state.buttonIcon }, resizeMethod: 'resize', style: { width: 40, height: 40 } })
+					: text('🎨', { fontSize: 18 })),
+				round('Import sounds', () => run('import'), text('+', { fontSize: 24 }))),
+			h(Native.View, { style: { flexDirection: 'row', gap: 4, padding: 3, borderRadius: 22, backgroundColor: '#0d0c15' } },
+				mode('Mix with mic', false),
+				mode('Replace mic', true)),
+			h(Native.ScrollView, { style: { flexGrow: 0, flexShrink: 1 }, contentContainerStyle: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, padding: 3 } },
+				sounds.map(name =>
+					h(Pad, {
+						key: name,
+						name,
+						icon: state?.icons?.[name],
+						width: padWidth - 2,
+						playing: playing === name,
+						progress: state?.progress ?? 0,
+						selected: target === name,
+						onPress: () => run('play', name),
+						onLongPress: () => setEditing(name),
+					}))),
+			state && sounds.length === 0 ? text('No sounds yet. Tap + to import.', { color: '#9b97c0', fontSize: 13 }) : null,
+			sounds.length > 0 && target === null ? text('Hold a pad to change its image or delete it', { color: '#706c92', fontSize: 11, textAlign: 'center' }) : null,
+			error ? text(error, { color: '#ff8a8f', fontSize: 12 }, { numberOfLines: 4, selectable: true }) : null,
+			target === null ? nowPlaying() : editor(),
+			h(VolumeSlider, { value: state?.volume ?? 1, onChange: (next: number) => run('volume', next) }))
+	}
+
+	return function FloatingSoundboard() {
+		const [open, setOpen] = React.useState(false)
 		const [state, setState] = React.useState(null as SoundboardState | null)
 		const [problem, setProblem] = React.useState('')
+		const screen = Native.useWindowDimensions()
+
+		const refresh = async () => setState(await call('state'))
 
 		const run = async (method: string, ...args: unknown[]) => {
 			try {
 				setProblem('')
 				await call(method, ...args)
-				setState(await call('state'))
+				await refresh()
 			} catch (error) {
 				log(`${method} failed: ${String(error)}`)
 				setProblem(String(error))
 			}
 		}
 
-		// Polls so that imported files and finished sounds show up.
+		// Reads once for the button image, then polls while open for imports and progress.
 		React.useEffect(() => {
-			let alive = true
-			const refresh = async () => {
-				try {
-					const next = await call('state')
-					if (alive) setState(next)
-				} catch (error) {
-					if (alive) setProblem(String(error))
-				}
-			}
-			refresh()
-			const timer = setInterval(refresh, 700)
-			return () => {
-				alive = false
-				clearInterval(timer)
-			}
-		}, [])
+			const safely = () => refresh().catch((error: unknown) => setProblem(String(error)))
+			safely()
+			if (!open) return
+			const timer = setInterval(safely, POLL_MS)
+			return () => clearInterval(timer)
+		}, [open])
 
-		const sounds = state?.sounds ?? []
-		const playing = state && sounds.includes(state.playing) ? state.playing : ''
-		const error = problem || (state?.playing.startsWith('Error:') ? state.playing : '')
-		const padWidth = Math.floor((width - 32 - 20) / 3)
-
-		const mode = (label: string, replace: boolean) => {
-			const selected = (state?.replaceMic ?? false) === replace
-			return press(label, () => run('replaceMic', replace),
-				{ flex: 1, height: 40, borderRadius: 8, backgroundColor: selected ? '#4752c4' : 'transparent' },
-				text(label, { color: selected ? '#ffffff' : '#b5bac1', fontSize: 13, fontWeight: '600' }))
-		}
-
-		const pad = (name: string) =>
-			h(Native.Pressable, {
-				key: name,
-				onPress: () => run('play', name),
-				onLongPress: () => Native.Alert.alert('Delete sound?', displayName(name), [
-					{ text: 'Cancel', style: 'cancel' },
-					{ text: 'Delete', style: 'destructive', onPress: () => run('delete', name) },
-				]),
-				accessibilityRole: 'button',
-				style: ({ pressed }: { pressed: boolean }) => ({
-					width: padWidth,
-					height: 82,
-					borderRadius: 14,
-					padding: 7,
-					justifyContent: 'flex-end',
-					backgroundColor: padColor(name),
-					borderWidth: 3,
-					borderColor: playing === name ? '#ffffff' : 'transparent',
-					opacity: pressed ? 0.7 : 1,
-				}),
-			},
-				h(Native.Text, { numberOfLines: 2, style: { color: '#ffffff', fontSize: 13, fontWeight: '600' } }, displayName(name)))
-
-		return h(Native.View, {
-			style: { position: 'absolute', top: 16, right: 80, width, maxHeight, backgroundColor: '#1e1f24', borderRadius: 20, padding: 16, gap: 12 },
-		},
-			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' } },
-				text('Soundboard', { fontSize: 18, fontWeight: '700' }),
-				press('Import sounds', () => run('import'), { width: 44, height: 44, borderRadius: 12, backgroundColor: '#2e3038' },
-					text('+', { fontSize: 24 }))),
-			h(Native.View, { style: { flexDirection: 'row', gap: 3, padding: 3, borderRadius: 10, backgroundColor: '#111016' } },
-				mode('Mix with mic', false),
-				mode('Replace mic', true)),
-			h(Native.ScrollView, { style: { flexGrow: 0, flexShrink: 1 }, contentContainerStyle: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 } },
-				sounds.map(pad)),
-			state && sounds.length === 0 ? text('No sounds yet. Tap + to import.', { color: '#b5bac1', fontSize: 13 }) : null,
-			error ? h(Native.Text, { numberOfLines: 4, selectable: true, style: { color: '#ff8a8f', fontSize: 12 } }, error) : null,
-			h(Native.View, { style: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#111016', borderRadius: 12, padding: 8, paddingLeft: 14 } },
-				h(Native.View, { style: { flex: 1 } },
-					text(playing ? 'Now playing' : 'Unmute to be heard', { color: '#b5bac1', fontSize: 11 }),
-					h(Native.Text, { numberOfLines: 1, style: { color: '#f2f3f5', fontSize: 14, fontWeight: '600' } },
-						playing ? displayName(playing) : 'Nothing playing')),
-				press('Stop', () => run('stop'), { height: 44, paddingHorizontal: 18, borderRadius: 10, backgroundColor: playing ? '#c4343a' : '#2e3038' },
-					text('■ Stop', { fontWeight: '600' }))),
-			h(VolumeSlider, { value: state?.volume ?? 1, onChange: (next: number) => run('volume', next) }))
-	}
-
-	return function FloatingSoundboard() {
-		const [open, setOpen] = React.useState(false)
-		const screen = Native.useWindowDimensions()
+		const image = state?.buttonIcon
 
 		// `box-none` lets touches outside the button and panel reach the call screen.
 		return h(Native.View, {
 			pointerEvents: 'box-none',
 			style: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 1000, elevation: 1000 },
 		},
-			open ? h(Panel, { width: Math.min(372, screen.width - 96), maxHeight: screen.height - 48 }) : null,
-			press('Vecon Soundboard', () => setOpen((value: boolean) => !value),
-				{ position: 'absolute', right: 16, bottom: 140, width: 52, height: 52, borderRadius: 26, backgroundColor: '#5865f2' },
-				text(open ? '✕' : '🔊', { fontSize: 22 })))
+			open ? h(Panel, { width: Math.min(380, screen.width - 96), maxHeight: screen.height - 40, state, problem, run }) : null,
+			h(Springy, {
+				label: 'Vecon Soundboard',
+				onPress: () => setOpen((value: boolean) => !value),
+				outer: { position: 'absolute', right: 14, bottom: 138 },
+				style: { width: 56, height: 56, borderRadius: 28, overflow: 'hidden', backgroundColor: ACCENT, borderWidth: 3, borderColor: open ? GLOW : '#c9c1ff', elevation: 12 },
+			},
+				image && !open
+					? h(Native.Image, { source: { uri: image }, resizeMethod: 'resize', style: { width: 56, height: 56 } })
+					: text(open ? '✕' : '🔊', { fontSize: 22 })))
 	}
 }

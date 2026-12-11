@@ -82,6 +82,11 @@ internal object MicInjector {
         error?.let { "Error: $it" } ?: clip?.name.orEmpty()
     }
 
+    /** How much of the playing sound has been sent, from 0 to 1. */
+    fun progress(): Double = synchronized(lock) {
+        clip?.let { (position / it.samples.size).coerceIn(0.0, 1.0) } ?: 0.0
+    }
+
     /** [count] is in bytes for byte buffers and in samples for short and float arrays. */
     private fun mix(record: AudioRecord, target: Any?, args: Array<Any?>, count: Int) = synchronized(lock) {
         val sound = clip ?: return@synchronized

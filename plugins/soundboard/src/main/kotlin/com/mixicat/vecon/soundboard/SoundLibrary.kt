@@ -13,12 +13,20 @@ import kotlin.concurrent.thread
 /** The imported sound files, kept in the plugin's own storage. */
 internal object SoundLibrary {
     private const val REQUEST = 0x5BD1
+    private const val ICON_REQUEST = 0x5BD2
 
     private var hooks: Set<XC_MethodHook.Unhook> = emptySet()
     private lateinit var folder: File
+    private lateinit var icons: File
+    private lateinit var buttonIcons: File
+
+    /** Which sound the next picked image belongs to; an empty name means the round button. */
+    private var iconTarget: String? = null
 
     fun install(directory: File) {
         folder = File(directory, "sounds").apply { mkdirs() }
+        icons = File(directory, "icons")
+        buttonIcons = File(directory, "button-icon")
         if (hooks.isNotEmpty()) return
         // Every activity result passes through here, whichever activity class the app uses.
         hooks = XposedBridge.hookAllMethods(
@@ -27,7 +35,9 @@ internal object SoundLibrary {
             object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val numbers = param.args.filterIsInstance<Int>()
-                    if (numbers.firstOrNull() != REQUEST || numbers.getOrNull(1) != Activity.RESULT_OK) return
+                    val request = numbers.firstOrNull()
+                    if (request != REQUEST && request != ICON_REQUEST) return
+                    if (numbers.getOrNull(1) != Activity.RESULT_OK) return
                     val data = param.args.filterIsInstance<Intent>().firstOrNull() ?: return
                     val clipData = data.clipData
                     val picked = if (clipData != null) {
@@ -36,7 +46,13 @@ internal object SoundLibrary {
                         listOfNotNull(data.data)
                     }
                     val context = (param.thisObject as Activity).applicationContext
-                    thread { picked.forEach { runCatching { copy(context, it) } } }
+                    if (request == ICON_REQUEST) {
+                        val target = iconTarget ?: return
+                        val image = picked.firstOrNull() ?: return
+                        thread { runCatching { saveIcon(context, image, target) } }
+                    } else {
+                        thread { picked.forEach { runCatching { copy(context, it) } } }
+                    }
                 }
             },
         )
@@ -55,6 +71,40 @@ internal object SoundLibrary {
         activity.runOnUiThread { activity.startActivityForResult(intent, REQUEST) }
     }
 
+    fun openIconPicker(activity: Activity, name: String) {
+        if (name.isNotEmpty()) file(name)
+        iconTarget = name
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("image/*")
+        activity.runOnUiThread { activity.startActivityForResult(intent, ICON_REQUEST) }
+    }
+
+    /** Image address for a sound, or for the round button when [name] is empty. */
+    fun icon(name: String): String? =
+        iconFolder(name).listFiles()
+            ?.filterNot { it.name.endsWith(".part") }
+            ?.maxByOrNull { it.name }
+            ?.let { Uri.fromFile(it).toString() }
+
+    fun removeIcon(name: String) {
+        if (name.isNotEmpty()) file(name)
+        iconFolder(name).deleteRecursively()
+    }
+
+    private fun iconFolder(name: String) = if (name.isEmpty()) buttonIcons else File(icons, name)
+
+    private fun saveIcon(context: Context, uri: Uri, name: String) {
+        val target = iconFolder(name).apply { mkdirs() }
+        // A new file name each time, so the app does not keep showing a cached old image.
+        val saved = File(target, System.currentTimeMillis().toString())
+        val part = File(target, "${saved.name}.part")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            part.outputStream().use { input.copyTo(it) }
+        } ?: return
+        if (part.renameTo(saved)) target.listFiles()?.filter { it != saved }?.forEach { it.delete() }
+    }
+
     fun list(): List<String> =
         folder.list().orEmpty().filterNot { it.endsWith(".part") }.sortedBy { it.lowercase() }
 
@@ -66,6 +116,7 @@ internal object SoundLibrary {
 
     fun delete(name: String) {
         file(name).delete()
+        iconFolder(name).deleteRecursively()
     }
 
     private fun copy(context: Context, uri: Uri) {
