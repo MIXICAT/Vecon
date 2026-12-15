@@ -29,6 +29,7 @@ val soundboardPlugin = plugin {
             "favorites" to SoundLibrary.list().filter(Tags::isFavorite),
             "soundCategories" to SoundLibrary.list().mapNotNull { name -> Tags.category(name)?.let { name to it } }.toMap(),
             "replaceMic" to MicInjector.replaceMic,
+            "soundboardOnly" to MicInjector.soundboardOnly,
             "volume" to MicInjector.volume.toDouble(),
             "hearSelf" to Settings.hearSelf,
             "myVolume" to Settings.myVolume.toDouble(),
@@ -68,6 +69,7 @@ val soundboardPlugin = plugin {
         }
         bridge.registerMethod("${manifest.id}.delete") { args -> SoundLibrary.delete(args[0] as String) }
         bridge.registerMethod("${manifest.id}.replaceMic") { args -> Settings.setReplaceMic(args[0] as Boolean) }
+        bridge.registerMethod("${manifest.id}.soundboardOnly") { args -> Settings.setSoundboardOnly(args[0] as Boolean) }
         bridge.registerMethod("${manifest.id}.volume") { args -> Settings.setVolume((args[0] as Number).toFloat()) }
         bridge.registerMethod("${manifest.id}.hearSelf") { args -> Settings.setHearSelf(args[0] as Boolean) }
         bridge.registerMethod("${manifest.id}.myVolume") { args -> Settings.setMyVolume((args[0] as Number).toFloat()) }

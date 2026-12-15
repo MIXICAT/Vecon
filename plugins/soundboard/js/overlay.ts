@@ -7,6 +7,7 @@ export type SoundboardState = {
 	progress: number
 	playing: string
 	replaceMic: boolean
+	soundboardOnly: boolean
 	volume: number
 	hearSelf: boolean
 	myVolume: number
@@ -383,10 +384,17 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 			section('Voice Settings'),
 			group(
 				h(Row, {
-					title: 'Replace Mic',
-					subtitle: 'Off mixes sounds with your voice',
-					right: toggle(state?.replaceMic ?? false, 'Replace mic', (next: boolean) => run('replaceMic', next)),
+					title: 'Soundboard Only',
+					subtitle: 'Your voice is never sent, only sounds',
+					right: toggle(state?.soundboardOnly ?? false, 'Soundboard only', (next: boolean) => run('soundboardOnly', next)),
 				}),
+				state?.soundboardOnly
+					? null
+					: h(Row, {
+						title: 'Replace Mic',
+						subtitle: 'Mutes your voice only while a sound plays',
+						right: toggle(state?.replaceMic ?? false, 'Replace mic', (next: boolean) => run('replaceMic', next)),
+					}),
 				h(Row, {
 					title: 'Queue Sounds',
 					subtitle: 'Tap a sound to add it to a queue',
@@ -487,7 +495,11 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 			},
 				image && !open
 					? h(Native.Image, { source: { uri: image }, resizeMethod: 'resize', style: { width: 56, height: 56 } })
-					: text(open ? '✕' : '🔊', { fontSize: 22 })))
+					: text(open ? '✕' : '🔊', { fontSize: 22 }),
+				state?.soundboardOnly
+					? h(Native.View, { style: { position: 'absolute', right: 2, bottom: 2, width: 20, height: 20, borderRadius: 10, backgroundColor: PINK, alignItems: 'center', justifyContent: 'center' } },
+						text('🤫', { fontSize: 11 }))
+					: null))
 	}
 
 	function Settings() {
@@ -500,10 +512,17 @@ export function createSoundboard(React: any, Native: any, call: CallNative) {
 			section('What Others Hear'),
 			group(
 				h(Row, {
-					title: 'Replace Microphone',
-					subtitle: 'Off mixes sounds with your voice',
-					right: toggle(state.replaceMic, 'Replace microphone', (next: boolean) => run('replaceMic', next)),
+					title: 'Soundboard Only',
+					subtitle: 'Your voice is never sent, only sounds',
+					right: toggle(state.soundboardOnly, 'Soundboard only', (next: boolean) => run('soundboardOnly', next)),
 				}),
+				state.soundboardOnly
+					? null
+					: h(Row, {
+						title: 'Replace Microphone',
+						subtitle: 'Mutes your voice only while a sound plays',
+						right: toggle(state.replaceMic, 'Replace microphone', (next: boolean) => run('replaceMic', next)),
+					}),
 				h(Native.View, { style: { paddingHorizontal: 16, paddingVertical: 8 } },
 					h(VolumeSlider, { value: state.volume, onChange: (next: number) => run('volume', next) }))),
 			section('What You Hear'),

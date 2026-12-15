@@ -18,6 +18,7 @@ internal object Settings {
         // A missing or damaged file just means the defaults.
         runCatching { file.inputStream().use(values::load) }
         MicInjector.replaceMic = values.getProperty("replaceMic").toBoolean()
+        MicInjector.soundboardOnly = values.getProperty("soundboardOnly").toBoolean()
         MicInjector.volume = number("volume", 1f, 2f)
         hearSelf = values.getProperty("hearSelf", "true").toBoolean()
         myVolume = number("myVolume", 0.6f, 1f)
@@ -26,6 +27,11 @@ internal object Settings {
     fun setReplaceMic(value: Boolean) {
         MicInjector.replaceMic = value
         save("replaceMic", value)
+    }
+
+    fun setSoundboardOnly(value: Boolean) {
+        MicInjector.soundboardOnly = value
+        save("soundboardOnly", value)
     }
 
     fun setVolume(value: Float) {

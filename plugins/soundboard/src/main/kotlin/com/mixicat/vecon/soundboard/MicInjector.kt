@@ -9,7 +9,7 @@ import java.nio.ByteOrder
 
 /**
  * Puts a playing [Clip] into whatever the app reads from [AudioRecord].
- * Microphone audio is left untouched while nothing is playing.
+ * Microphone audio is left untouched while nothing is playing, unless [soundboardOnly] is on.
  */
 internal object MicInjector {
     private var hooks: Set<XC_MethodHook.Unhook> = emptySet()
@@ -30,6 +30,10 @@ internal object MicInjector {
     /** When true the sound is sent instead of the microphone, otherwise on top of it. */
     @Volatile
     var replaceMic = false
+
+    /** When true the microphone is never sent, not even while nothing is playing. */
+    @Volatile
+    var soundboardOnly = false
 
     @Volatile
     var volume = 1f
@@ -119,15 +123,17 @@ internal object MicInjector {
 
     /** [count] is in bytes for byte buffers and in samples for short and float arrays. */
     private fun mix(record: AudioRecord, target: Any?, args: Array<Any?>, count: Int) = synchronized(lock) {
-        val sound = clip ?: return@synchronized
+        val sound = clip
+        if (sound == null && !soundboardOnly) return@synchronized
         val channels = record.channelCount
         val encoding = record.audioFormat
-        val step = sound.sampleRate.toDouble() / record.sampleRate
+        val step = (sound?.sampleRate ?: record.sampleRate).toDouble() / record.sampleRate
         val gain = volume
-        val keep = if (replaceMic) 0f else 1f
+        val keep = if (replaceMic || soundboardOnly) 0f else 1f
 
         // The clip is mono, so every channel of a frame gets the same value.
         fun soundAt(sample: Int): Float {
+            if (sound == null) return 0f
             val at = position + (sample / channels) * step
             val index = at.toInt()
             if (index >= sound.samples.size) return 0f
@@ -181,7 +187,9 @@ internal object MicInjector {
             }
         }
 
-        position += (samples / channels) * step
-        if (position >= sound.samples.size) advance()
+        if (sound != null) {
+            position += (samples / channels) * step
+            if (position >= sound.samples.size) advance()
+        }
     }
 }
